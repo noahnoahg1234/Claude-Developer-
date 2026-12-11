@@ -32,20 +32,20 @@ def rpc(method, params=None):
         return json.loads(r.read())
 
 
-def tool(name, check=None, shot=None, **args):
+def tool(tool_name, /, check=None, shot=None, **args):
     """Calls a tool, records pass/fail, and saves any image it returns."""
     try:
-        res = rpc("tools/call", {"name": name, "arguments": args})["result"]
+        res = rpc("tools/call", {"name": tool_name, "arguments": args})["result"]
     except Exception as e:  # noqa: BLE001 - report every failure the same way
-        results.append((name, False, f"request failed: {e}"))
-        print(f"[FAIL] {name}: request failed: {e}")
+        results.append((tool_name, False, f"request failed: {e}"))
+        print(f"[FAIL] {tool_name}: request failed: {e}")
         return ""
     text = "\n".join(c.get("text", "") for c in res["content"] if c["type"] == "text")
     ok = not res.get("isError")
     if ok and check:
         ok = check(text)
-    results.append((name, ok, text))
-    print(f"[{'PASS' if ok else 'FAIL'}] {name}: {text[:300].replace(chr(10), ' | ')}")
+    results.append((tool_name, ok, text))
+    print(f"[{'PASS' if ok else 'FAIL'}] {tool_name}: {text[:300].replace(chr(10), ' | ')}")
     for c in res["content"]:
         if c["type"] == "image" and shot:
             print(f"=====SHOT {shot} {shot}.jpg=====")
