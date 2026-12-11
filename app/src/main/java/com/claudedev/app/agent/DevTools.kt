@@ -37,10 +37,10 @@ object DevUtils {
         }
 
     /** Runs a command in the app's own sandbox shell. */
-    suspend fun shell(context: Context, command: String, timeoutSec: Long = 60): String = withContext(Dispatchers.IO) {
+    suspend fun shell(context: Context, command: String, timeoutSec: Long = 60, dir: File? = null): String = withContext(Dispatchers.IO) {
         val home = File(context.filesDir, "shell").apply { mkdirs() }
         val p = ProcessBuilder("/system/bin/sh", "-c", command)
-            .directory(home).redirectErrorStream(true)
+            .directory(dir ?: home).redirectErrorStream(true)
             .apply { environment()["HOME"] = home.path }
             .start()
         val out = StringBuilder()

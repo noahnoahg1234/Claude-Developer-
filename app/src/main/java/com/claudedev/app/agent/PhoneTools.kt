@@ -2,6 +2,8 @@ package com.claudedev.app.agent
 
 import android.content.Context
 import android.content.res.Resources
+import com.claudedev.app.ClaudeDevApp
+import com.claudedev.app.Tabs
 import com.claudedev.app.browser.BrowserController
 import com.claudedev.app.minios.MiniOs
 import com.claudedev.app.phone.AppControl
@@ -12,6 +14,7 @@ import com.claudedev.app.vm.VmManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.io.File
 
 private fun str(desc: String) = mapOf("type" to "string", "description" to desc)
 private fun int(desc: String) = mapOf("type" to "integer", "description" to desc)
@@ -29,6 +32,7 @@ class PhoneTools(
     private val hw: Hardware,
     val workspace: Workspace,
 ) : ToolExecutor {
+    private val projects get() = workspace.projects
 
     val specs: List<ToolSpec> = listOf(
         // --- Phone ---
@@ -54,8 +58,8 @@ class PhoneTools(
             mapOf("action" to str("Intent action"), "data" to str("Data URI"), "text" to str("EXTRA_TEXT"), "package" to str("Target package")), listOf("action"), sensitive = true),
         ToolSpec("device_info", "Get device model, Android version, CPU, memory and storage.", emptyMap()),
         ToolSpec("wait", "Wait a number of seconds (max 30), e.g. for an app to load.", mapOf("seconds" to int("Seconds")), listOf("seconds")),
-        ToolSpec("shell", "Run a command in Claude Dev's own Android sandbox shell (toybox). Not root.",
-            mapOf("command" to str("Shell command")), listOf("command"), sensitive = true),
+        ToolSpec("shell", "Run a command in the phone's shell (toybox, not root). By default it runs in a private scratch folder; set 'dir' to run inside a Claude Projects folder, e.g. a project name.",
+            mapOf("command" to str("Shell command"), "dir" to str("Optional folder inside Claude Projects to run in")), listOf("command"), sensitive = true),
 
         // --- VM Manager ---
         ToolSpec("vm_list", "List VMs with status, image and disk use.", emptyMap()),
@@ -109,15 +113,34 @@ class PhoneTools(
             mapOf("hour" to int("Alarm hour 0-23"), "minute" to int("Alarm minute"), "timer_seconds" to int("Timer length instead of an alarm"),
                 "label" to str("Label")), sensitive = true),
 
-        // --- Claude's workspace, memory and plan ---
-        ToolSpec("file_list", "List files in Claude's workspace folder (persistent, private to Claude Dev).",
-            mapOf("path" to str("Folder inside the workspace, default /"))),
-        ToolSpec("file_read", "Read a file from the workspace.", mapOf("path" to str("Path")), listOf("path")),
-        ToolSpec("file_write", "Create or overwrite a file in the workspace. Set append=true to add to the end.",
+        // --- Projects (the Claude Projects folder on the phone) ---
+        ToolSpec("project_list", "List the projects in the Claude Projects folder, with type, size and which one is active.", emptyMap()),
+        ToolSpec("project_create", "Create a new project folder from a template: web (index.html, style.css, app.js), javascript (main.js), shell (main.sh) or blank.",
+            mapOf("name" to str("Project name (letters, numbers, - _ .)"), "template" to enumOf("Template", "web", "javascript", "shell", "blank"),
+                "description" to str("One line about the project")), listOf("name")),
+        ToolSpec("project_open", "Make a project the active one and see its files and notes. Do this before working on a project.",
+            mapOf("name" to str("Project name")), listOf("name")),
+        ToolSpec("project_run", "Run a project or one of its files and return the output. Web pages (.html) open in the Claude Dev browser and return console logs, so you can test them further with browser_read, browser_click and browser_js. .js runs in the JavaScript engine; .sh runs in the phone shell inside the project folder.",
+            mapOf("name" to str("Project name"), "file" to str("Optional file inside the project; default index.html, main.js or main.sh")), listOf("name")),
+        ToolSpec("project_export", "Zip a project to Claude Projects/Exports/NAME.zip so the user can share it.",
+            mapOf("name" to str("Project name")), listOf("name")),
+
+        // --- Files in Claude Projects, memory and plan ---
+        ToolSpec("file_list", "List files in the Claude Projects folder. Paths are relative to it, e.g. 'my-app' or 'my-app/src'.",
+            mapOf("path" to str("Folder, default the whole Claude Projects folder"))),
+        ToolSpec("file_read", "Read a text file, e.g. 'my-app/index.html'. Use start_line/end_line for big files.",
+            mapOf("path" to str("Path"), "start_line" to int("First line (1-based)"), "end_line" to int("Last line")), listOf("path")),
+        ToolSpec("file_write", "Create or overwrite a file (folders are created). Set append=true to add to the end.",
             mapOf("path" to str("Path"), "content" to str("Content"), "append" to bool("Append instead of overwrite")), listOf("path", "content")),
-        ToolSpec("file_edit", "Replace one exact piece of text in a workspace file (it must appear exactly once).",
+        ToolSpec("file_edit", "Replace one exact piece of text in a file (it must appear exactly once).",
             mapOf("path" to str("Path"), "old_text" to str("Exact text to replace"), "new_text" to str("Replacement")), listOf("path", "old_text", "new_text")),
-        ToolSpec("file_delete", "Delete a file or folder in the workspace.", mapOf("path" to str("Path")), listOf("path"), sensitive = true),
+        ToolSpec("file_search", "Search file contents for a regex or text. Returns path:line: text.",
+            mapOf("query" to str("Regex or plain text"), "path" to str("Folder to search, default everything")), listOf("query")),
+        ToolSpec("file_find", "Find files by name pattern, e.g. '*.js' or 'my-app/**/*.css'.",
+            mapOf("pattern" to str("Glob pattern")), listOf("pattern")),
+        ToolSpec("file_move", "Move or rename a file or folder.", mapOf("from" to str("From"), "to" to str("To")), listOf("from", "to")),
+        ToolSpec("file_copy", "Copy a file or folder.", mapOf("from" to str("From"), "to" to str("To")), listOf("from", "to")),
+        ToolSpec("file_delete", "Delete a file or folder.", mapOf("path" to str("Path")), listOf("path"), sensitive = true),
         ToolSpec("memory_read", "Read your long-term memory: notes you saved about the user and their projects in past conversations. Check it at the start of new tasks.",
             emptyMap()),
         ToolSpec("memory_save", "Save a note to long-term memory so you remember it in future conversations (preferences, project facts). replace=true rewrites the whole memory.",
@@ -126,6 +149,13 @@ class PhoneTools(
             mapOf("items" to arr("Tasks", mapOf("type" to "object", "properties" to mapOf(
                 "task" to str("What to do"), "status" to enumOf("Status", "pending", "in_progress", "done")),
                 "required" to listOf("task", "status")))), listOf("items")),
+
+        // --- Showing things to the user ---
+        ToolSpec("show_user", "Switch Claude Dev to a screen so the user can see your work: chat, projects, files, browser, vms, minios, dev or settings. With 'path', opens that file or folder in the Files screen.",
+            mapOf("screen" to enumOf("Screen", "chat", "projects", "files", "browser", "vms", "minios", "dev", "settings"),
+                "path" to str("Optional file or folder in Claude Projects to open")), listOf("screen")),
+        ToolSpec("notify", "Post a phone notification, e.g. when a long task is done.",
+            mapOf("title" to str("Title"), "text" to str("Text")), listOf("title")),
 
         // --- Dev tools ---
         ToolSpec("http_request", "Make an HTTP request (API testing).",
@@ -180,8 +210,17 @@ class PhoneTools(
             try { context.startActivity(intent); if (secs != null) "Timer set for ${secs}s" else "Alarm set for %02d:%02d".format(input.i("hour"), input.i("minute") ?: 0) }
             catch (e: android.content.ActivityNotFoundException) { "No clock app can set alarms." }
         }
-        "file_list" -> workspace.list(input.s("path") ?: "/")
-        "file_read" -> withContext(Dispatchers.IO) { workspace.resolve(input.s("path")!!).readText() }
+        "file_list" -> withContext(Dispatchers.IO) { workspace.list(input.s("path") ?: "") }
+        "file_read" -> withContext(Dispatchers.IO) {
+            val f = workspace.resolve(input.s("path")!!)
+            require(f.isFile) { "No such file: ${input.s("path")}" }
+            val from = input.i("start_line"); val to = input.i("end_line")
+            if (from == null && to == null) f.readText()
+            else f.readLines().let { l ->
+                val a = (from ?: 1).coerceAtLeast(1); val b = (to ?: l.size).coerceAtMost(l.size)
+                (a..b).joinToString("\n") { "$it\t${l[it - 1]}" }.ifEmpty { "(no lines in range; file has ${l.size})" }
+            }
+        }
         "file_write" -> withContext(Dispatchers.IO) {
             val f = workspace.resolve(input.s("path")!!); f.parentFile?.mkdirs()
             if (input.b("append")) f.appendText(input.s("content") ?: "") else f.writeText(input.s("content") ?: "")
@@ -201,9 +240,74 @@ class PhoneTools(
         }
         "file_delete" -> withContext(Dispatchers.IO) {
             val f = workspace.resolve(input.s("path")!!)
-            if (f == workspace.root.canonicalFile) throw IllegalArgumentException("Won't delete the workspace root")
-            if (f.deleteRecursively()) "Deleted ${input.s("path")}" else "Nothing to delete"
+            if (f == workspace.root.canonicalFile) throw IllegalArgumentException("Won't delete the Claude Projects folder")
+            if (f.deleteRecursively()) "Deleted ${input.s("path")}".also { projects.changed() } else "Nothing to delete"
         }
+        "file_search" -> withContext(Dispatchers.IO) { search(input.s("query")!!, input.s("path") ?: "") }
+        "file_find" -> withContext(Dispatchers.IO) {
+            val rx = globToRegex(input.s("pattern")!!)
+            val hasSlash = input.s("pattern")!!.contains('/')
+            val base = workspace.root.canonicalFile
+            base.walkTopDown().filter { it != base && !it.name.startsWith(".") }
+                .map { projects.relative(it) to it }
+                .filter { (rel, f) -> rx.matches(if (hasSlash) rel else f.name) }
+                .take(300).joinToString("\n") { (rel, f) -> rel + if (f.isDirectory) "/" else "" }.ifEmpty { "No matches" }
+        }
+        "file_move", "file_copy" -> withContext(Dispatchers.IO) {
+            val from = workspace.resolve(input.s("from")!!); var to = workspace.resolve(input.s("to")!!)
+            require(from.exists()) { "No such file: ${input.s("from")}" }
+            require(from != workspace.root.canonicalFile) { "Can't move the Claude Projects folder" }
+            if (to.isDirectory) to = File(to, from.name)
+            require(!to.path.startsWith(from.path + File.separator)) { "Can't put a folder inside itself" }
+            to.parentFile?.mkdirs()
+            from.copyRecursively(to, overwrite = true)
+            if (name == "file_move") from.deleteRecursively()
+            projects.changed()
+            "${if (name == "file_move") "Moved" else "Copied"} to ${projects.relative(to)}"
+        }
+        "project_list" -> withContext(Dispatchers.IO) {
+            projects.list().joinToString("\n") {
+                "${it.name}${if (it.name == projects.active.value) " (active)" else ""} — ${it.kind}, ${it.files} files, ${it.bytes / 1024} KB" +
+                    if (it.description.isNotEmpty()) " — ${it.description}" else ""
+            }.ifEmpty { "No projects yet. Create one with project_create." } + "\nFolder: ${projects.root.path}"
+        }
+        "project_create" -> withContext(Dispatchers.IO) {
+            val p = projects.create(input.s("name")!!, input.s("template") ?: "blank", input.s("description") ?: "")
+            projects.setActive(p.name)
+            "Created project ${p.name} (${p.kind}) and made it active.\n" + workspace.list(p.name)
+        }
+        "project_open" -> withContext(Dispatchers.IO) {
+            val p = projects.find(input.s("name")!!) ?: throw IllegalArgumentException("No project named ${input.s("name")}. Use project_list.")
+            projects.setActive(p.name)
+            val notes = listOf("README.md", "notes.md", "README.txt").map { File(p.dir, it) }.firstOrNull { it.isFile }
+            "Active project: ${p.name} (${p.kind})${if (p.description.isNotEmpty()) " — ${p.description}" else ""}\n" +
+                "Files (paths start with ${p.name}/):\n" + workspace.list(p.name) +
+                (notes?.let { "\n\n${it.name}:\n" + it.readText().take(4000) } ?: "")
+        }
+        "project_run" -> {
+            val p = projects.find(input.s("name")!!) ?: throw IllegalArgumentException("No project named ${input.s("name")}")
+            val f = input.s("file")?.let { projects.resolve("${p.name}/$it") } ?: projects.entryPoint(p.dir)
+                ?: throw IllegalArgumentException("Nothing to run: add index.html, main.js or main.sh, or pass 'file'.")
+            runFile(f)
+        }
+        "project_export" -> withContext(Dispatchers.IO) {
+            val z = projects.export(input.s("name")!!)
+            "Exported to ${z.path} (${z.length() / 1024} KB)"
+        }
+        "show_user" -> withContext(Dispatchers.Main) {
+            val app = context as ClaudeDevApp
+            var tab = Tabs.byName(input.s("screen") ?: "chat")
+            input.s("path")?.takeIf { it.isNotBlank() }?.let { path ->
+                val f = workspace.resolve(path)
+                require(f.exists()) { "No such file: $path" }
+                if (f.isDirectory) { app.browseDir.value = f; app.openFile.value = null }
+                else { app.browseDir.value = f.parentFile; app.openFile.value = f }
+                tab = Tabs.FILES
+            }
+            app.tab.intValue = tab
+            "Showing ${Tabs.names[tab]}."
+        }
+        "notify" -> withContext(Dispatchers.Main) { hw.notify(input.s("title") ?: "Claude Dev", input.s("text") ?: "") }
         "memory_read" -> workspace.memory()
         "memory_save" -> workspace.remember(input.s("note") ?: "", input.b("replace"))
         "todo_write" -> {
@@ -247,7 +351,8 @@ class PhoneTools(
         "phone_intent" -> withContext(Dispatchers.Main) { apps.sendIntent(input.s("action")!!, input.s("data"), input.s("text"), input.s("package")) }
         "device_info" -> DevUtils.deviceInfo(context) + "\nPhone control: " + (if (PhoneControlService.isEnabled) "ON" else "OFF")
         "wait" -> { delay((input.i("seconds") ?: 1).coerceIn(1, 30) * 1000L); "Waited." }
-        "shell" -> DevUtils.shell(context, input.s("command")!!)
+        "shell" -> DevUtils.shell(context, input.s("command")!!,
+            dir = input.s("dir")?.takeIf { it.isNotBlank() }?.let { workspace.resolve(it).also { d -> require(d.isDirectory) { "No such folder: $it" } } })
 
         "vm_list" -> vms.vms.value.joinToString("\n") {
             "${it.name} [${it.id}] ${if (it.running) "RUNNING" else "stopped"} image=${it.image} cwd=${it.cwd} disk=${vms.sizeLabel(it)}"
@@ -279,7 +384,7 @@ class PhoneTools(
             "Wrote ${f.length()} bytes to ${input.s("path")}"
         }
         "minios_read_file" -> withContext(Dispatchers.IO) { os.resolve(input.s("path")!!).readText() }
-        "minios_run_js" -> os.run("js " + (input.s("code") ?: "")).ifEmpty { "undefined" }
+        "minios_run_js" -> os.evalJs(input.s("code") ?: "").ifEmpty { "undefined" }
 
         "browser_open" -> browser.open(input.s("url")!!)
         "browser_read" -> browser.readText()
@@ -297,10 +402,66 @@ class PhoneTools(
         else -> throw IllegalArgumentException("Unknown tool $name")
     }
 
+    /** Runs one file: .html in the browser, .js in the JS engine, .sh in the phone shell. */
+    suspend fun runFile(f: File): String = when (f.extension.lowercase()) {
+        "html", "htm" -> {
+            val before = browser.consoleTotal
+            val r = browser.open("file://" + f.absolutePath)
+            delay(800)
+            val logs = withContext(Dispatchers.Main) { browser.console.takeLast((browser.consoleTotal - before).coerceIn(0, browser.console.size)) }
+            "$r\nConsole:\n${logs.joinToString("\n").ifEmpty { "(no messages)" }}\n" +
+                "The page is open in the Claude Dev browser. Test it with browser_read / browser_click / browser_js; use show_user(screen=browser) to let the user see it."
+        }
+        "js", "mjs" -> os.evalJs(withContext(Dispatchers.IO) { f.readText() }).ifEmpty { "(no output)" }
+        "sh" -> DevUtils.shell(context, "sh '${f.name.replace("'", "'\\''")}'", dir = f.parentFile)
+        else -> throw IllegalArgumentException("Can't run .${f.extension} files. Runnable: .html, .js, .sh")
+    }
+
+    private fun search(query: String, path: String): String {
+        val rx = runCatching { Regex(query, RegexOption.IGNORE_CASE) }.getOrElse { Regex(Regex.escape(query), RegexOption.IGNORE_CASE) }
+        val base = workspace.resolve(path)
+        val out = mutableListOf<String>()
+        for (f in base.walkTopDown()) {
+            if (!f.isFile || f.length() > 1_000_000 || f.extension.lowercase() in BINARY || f.path.contains("/.")) continue
+            runCatching {
+                f.useLines { lines -> lines.forEachIndexed { i, l ->
+                    if (out.size < 200 && rx.containsMatchIn(l)) out += "${projects.relative(f)}:${i + 1}: ${l.trim().take(200)}"
+                } }
+            }
+            if (out.size >= 200) { out += "… (stopped at 200 matches)"; break }
+        }
+        return out.joinToString("\n").ifEmpty { "No matches" }
+    }
+
+    fun systemPrompt(): String = SYSTEM_PROMPT + "\nThe Claude Projects folder on this phone is ${projects.root.path}" +
+        (if (projects.isShared) " (the user can see it in Documents/Claude Projects)." else ".")
+
     companion object {
+        private val BINARY = setOf("png", "jpg", "jpeg", "gif", "webp", "zip", "apk", "pdf", "mp3", "mp4", "ttf", "woff", "woff2", "so", "jar")
+
+        fun globToRegex(glob: String): Regex {
+            val sb = StringBuilder()
+            var i = 0
+            while (i < glob.length) {
+                val c = glob[i]
+                when {
+                    c == '*' && glob.getOrNull(i + 1) == '*' -> { sb.append(".*"); i++; if (glob.getOrNull(i + 1) == '/') i++ }
+                    c == '*' -> sb.append("[^/]*")
+                    c == '?' -> sb.append("[^/]")
+                    else -> sb.append(Regex.escape(c.toString()))
+                }
+                i++
+            }
+            return Regex(sb.toString(), RegexOption.IGNORE_CASE)
+        }
+
         val SYSTEM_PROMPT = """
-            You are Claude, running inside Claude Dev, an Android app that works like Claude Code on a phone.
+            You are Claude, running inside Claude Dev, a developer app for Android phones.
             You can operate the user's phone and a set of developer environments through tools:
+            - Projects: the user's projects live in the Claude Projects folder on the phone. Use project_list,
+              project_create, project_open and project_run, and the file_* tools to read and change files
+              (paths are relative to Claude Projects, like my-app/index.html). Build real projects there, run
+              them to check they work, and use show_user to show the result.
             - Phone control: open any app, read the screen, tap, type, swipe, scroll, press system buttons, send intents.
               Always call phone_read_screen after an action to check what happened before the next step.
             - VM Manager: isolated sandbox VMs with their own files, shell, snapshots and clones. Use them to build and test code safely.
@@ -308,7 +469,7 @@ class PhoneTools(
               Build HTML/JS apps under /apps/NAME/index.html and launch them with `open /apps/NAME`.
             - Browser: open pages, read them, click, fill forms and run JavaScript.
             - Dev tools: HTTP requests, device info and a sandbox shell. Web search and web fetch for current information.
-            - Your own workspace folder (file_* tools), long-term memory (memory_read / memory_save) and a task plan (todo_write).
+            - Long-term memory (memory_read / memory_save) and a task plan (todo_write). Notifications (notify).
               For multi-step tasks, write a plan with todo_write first and update it as you go.
             - Screenshots (phone_screenshot) when the accessibility tree isn't enough, notifications, clipboard, speech,
               alarms/timers and hardware (flashlight, volume, vibration, battery, network).

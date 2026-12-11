@@ -93,6 +93,28 @@ class Hardware(private val context: Context) {
         return "Speaking"
     }
 
+    /** Posts a notification. On Android 13+ the user must allow notifications first. */
+    fun notify(title: String, text: String): String {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            com.claudedev.app.ClaudeDevApp.instance.activity?.get()
+                ?.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
+            return "Notifications are not allowed yet. The user was asked to allow them; try again after they do."
+        }
+        val nm = context.getSystemService(android.app.NotificationManager::class.java)
+        nm.createNotificationChannel(android.app.NotificationChannel("claude", "Claude", android.app.NotificationManager.IMPORTANCE_DEFAULT))
+        val open = android.app.PendingIntent.getActivity(context, 0,
+            Intent(context, com.claudedev.app.MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            android.app.PendingIntent.FLAG_IMMUTABLE)
+        val n = android.app.Notification.Builder(context, "claude")
+            .setSmallIcon(com.claudedev.app.R.drawable.ic_launcher_foreground)
+            .setContentTitle(title).setContentText(text)
+            .setStyle(android.app.Notification.BigTextStyle().bigText(text))
+            .setContentIntent(open).setAutoCancel(true).build()
+        nm.notify((System.currentTimeMillis() % 100000).toInt(), n)
+        return "Notification posted"
+    }
+
     fun alarm(hour: Int, minute: Int, label: String?): Intent = Intent(AlarmClock.ACTION_SET_ALARM)
         .putExtra(AlarmClock.EXTRA_HOUR, hour).putExtra(AlarmClock.EXTRA_MINUTES, minute)
         .putExtra(AlarmClock.EXTRA_MESSAGE, label ?: "Claude Dev").putExtra(AlarmClock.EXTRA_SKIP_UI, true)
@@ -103,24 +125,21 @@ class Hardware(private val context: Context) {
         .putExtra(AlarmClock.EXTRA_SKIP_UI, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 }
 
-/** Claude's own storage: a workspace folder, long-term memory notes and a task plan. */
-class Workspace(context: Context) {
-    val root = File(context.filesDir, "workspace").apply { mkdirs() }
+/** Claude's files (the Claude Projects folder), long-term memory notes and a task plan. */
+class Workspace(context: Context, val projects: com.claudedev.app.projects.ProjectStore) {
+    val root: File get() = projects.root
     private val memoryFile = File(context.filesDir, "memory.md")
     var todos: List<Pair<String, String>> = emptyList()   // (status, task)
         private set
 
-    fun resolve(path: String): File {
-        val f = File(root, path.trimStart('/')).canonicalFile
-        require(f.path == root.canonicalPath || f.path.startsWith(root.canonicalPath + File.separator)) { "Path is outside the workspace: $path" }
-        return f
-    }
+    fun resolve(path: String): File = projects.resolve(path)
 
     fun list(path: String): String {
         val d = resolve(path)
         if (!d.exists()) return "No such folder: $path"
-        return d.walkTopDown().maxDepth(4).drop(1).joinToString("\n") {
-            "${it.relativeTo(root).path}${if (it.isDirectory) "/" else "  (${it.length()} B)"}"
+        if (d.isFile) return "${projects.relative(d)}  (${d.length()} B)"
+        return d.walkTopDown().maxDepth(4).drop(1).filter { !it.name.startsWith(".") }.take(400).joinToString("\n") {
+            "${projects.relative(it)}${if (it.isDirectory) "/" else "  (${it.length()} B)"}"
         }.ifEmpty { "(empty)" }
     }
 

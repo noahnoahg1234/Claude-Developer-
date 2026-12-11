@@ -1,17 +1,24 @@
 # Claude Dev
 
-**Claude Code for your Android phone.** Connect Claude with your connect code and let it build, run and test code, browse the web, and use the apps on your phone.
+**A developer app for Android, powered by Claude.** Connect Claude with your connect code and let it build, run and test projects, browse the web, and use the apps on your phone.
 
 ## Features
 
 | Tab | What it does |
 |---|---|
-| **Claude** | Terminal-style chat with Claude and Claude Code-style slash commands (`/help`, `/model`, `/effort`, `/mode`, `/vm`, `/os`, `/browse`, `/shell`, `/http`, `/apps`, `/screen`…). Claude runs a tool loop with 30 tools. |
-| **Browser** | Tabbed web browser with a JS console. Claude can open pages, read them, click, fill forms and run JavaScript. |
-| **VMs** | VM Manager: create isolated sandbox VMs from images (`dev-sandbox`, `web-server`, `toybox-shell`, `blank`). You get a console, start/stop, snapshots, restore and clone. |
-| **Mini OS** | A small OS with its own file system, a shell (pipes, `>`/`>>`, `&&`, env vars, history, ps/kill), a JavaScript engine, a package manager with starter apps (`pkg install calculator`, `pkg install sheets`) and an app window that runs your HTML/JS apps. |
-| **Dev** | Dev tools: HTTP client, JSON formatter, Base64, URL encoding, hashes, a regex tester, timestamps, a sandbox shell, device info and logcat. |
-| **Settings** | Your connect code, model and effort, the phone control switch, and Ask/Auto mode. |
+| **Claude** | Terminal-style chat with Claude and slash commands (`/help`, `/projects`, `/new`, `/run`, `/model`, `/effort`, `/mode`, `/vm`, `/os`, `/browse`, `/shell`, `/http`, `/apps`, `/screen`…). Claude runs a tool loop with 56 phone tools plus web search and web fetch. |
+| **Projects** | Your projects, kept in **Documents/Claude Projects** on the phone. Create them from templates (web, JavaScript, shell, blank), run them, export them as .zip, or tap **Ask Claude**. |
+| **Files** | A file viewer and editor for Claude Projects and the Mini OS: browse folders, edit text and code with line numbers, view images, run .html/.js/.sh files, rename and delete. |
+| **Browser** | Tabbed web browser with a JS console. Claude can open pages (including your project pages), read them, click, fill forms and run JavaScript. |
+| **More › VMs** | VM Manager: create isolated sandbox VMs from images (`dev-sandbox`, `web-server`, `toybox-shell`, `blank`). You get a console, start/stop, snapshots, restore and clone. |
+| **More › Mini OS** | A small OS with its own file system, a shell (pipes, `>`/`>>`, `&&`, env vars, history, ps/kill), a JavaScript engine, a package manager with starter apps (`pkg install calculator`, `pkg install sheets`) and an app window that runs your HTML/JS apps. |
+| **More › Dev Tools** | HTTP client, JSON formatter, Base64, URL encoding, hashes, a regex tester, timestamps, a sandbox shell, device info and logcat. |
+| **More › Settings** | Your connect code, model and effort, the phone control switch, Ask/Auto mode and where the projects folder is. |
+
+### Claude Projects folder
+On first launch Claude Dev creates **Documents/Claude Projects** on your phone with a `welcome` project. Every project is a normal folder, so you can open it with any file manager or copy it to a computer over USB. Android 9 and older ask for storage permission first. On Android 11 and newer you can also allow **All files access** (Projects tab) so Claude can read files you copy into the folder with other apps. Exports go to `Claude Projects/Exports`.
+
+Claude's project tools: `project_list`, `project_create`, `project_open`, `project_run` (web pages open in the browser so Claude can test them), `project_export`, plus `file_read/write/edit/search/find/move/copy/delete`, `show_user` (switches to a screen to show you the result) and `notify`.
 
 ### Phone control
 Claude can use **any app** on your phone through an Android Accessibility Service. It can open apps, read the screen, tap, type, swipe, scroll, press Back/Home/Recents and send intents.

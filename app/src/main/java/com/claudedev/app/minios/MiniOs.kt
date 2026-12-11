@@ -60,8 +60,9 @@ class MiniOs(context: Context) {
             path == "~" || path.startsWith("~/") -> "/home" + path.removePrefix("~")
             else -> "$cwd/$path"
         }
-        val f = File(root, virtual.trimStart('/')).canonicalFile
-        require(f.path.startsWith(root.canonicalPath)) { "Permission denied: $path" }
+        val base = root.canonicalFile
+        val f = File(base, virtual.trimStart('/')).canonicalFile
+        require(f == base || f.path.startsWith(base.path + File.separator)) { "Permission denied: $path" }
         return f
     }
 
@@ -74,9 +75,13 @@ class MiniOs(context: Context) {
         if (trimmed.isEmpty()) return ""
         history += trimmed
         File(root, "var/log/shell.log").appendText("${Date()} $trimmed\n")
+        // JavaScript is passed through whole, so code with ; && | or > isn't split up.
+        val first = trimmed.substringBefore(' ')
+        if (first in setOf("js", "node", "calc") && trimmed.contains(' ') && !Regex("""^\S+\s+\S+\.js$""").matches(trimmed))
+            return evalJsOrError(trimmed.substringAfter(' ').trim())
         val out = StringBuilder()
-        for (seq in trimmed.split(";")) {
-            for (part in seq.split("&&")) {
+        for (seq in splitTop(trimmed, ";")) {
+            for (part in splitTop(seq, "&&")) {
                 val r = runPipeline(part.trim())
                 if (r.output.isNotEmpty()) out.append(r.output).append(if (r.output.endsWith("\n")) "" else "\n")
                 if (!r.ok) break
@@ -99,18 +104,41 @@ class MiniOs(context: Context) {
         }
         var input: String? = null
         var result = R("")
-        for (stage in cmdLine.split(" | ")) {
-            result = try { exec(stage.trim(), input) } catch (e: Exception) { R("msh: ${e.message}", false) }
+        for (stage in splitTop(cmdLine, "|")) {
+            result = try { exec(stage.trim(), input) } catch (e: Exception) {
+                R("msh: ${(e.message ?: e.javaClass.simpleName).replace(root.canonicalPath, "")}", false)
+            }
             input = result.output
             if (!result.ok) break
         }
         redirect?.let { target ->
-            val f = resolve(target)
+            val f = try { resolve(target) } catch (e: Exception) { return R("msh: ${e.message}", false) }
             f.parentFile?.mkdirs()
             if (append) f.appendText(result.output + "\n") else f.writeText(result.output + "\n")
             return R("", result.ok)
         }
         return result
+    }
+
+    /** Splits on [sep] where it is not inside quotes ("||" is never split on "|"). */
+    private fun splitTop(s: String, sep: String): List<String> {
+        val parts = mutableListOf<String>()
+        var quote: Char? = null
+        var start = 0
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            when {
+                quote != null -> if (c == quote) quote = null
+                c == '"' || c == '\'' -> quote = c
+                s.startsWith(sep, i) && !(sep == "|" && (s.getOrNull(i + 1) == '|' || s.getOrNull(i - 1) == '|')) -> {
+                    parts += s.substring(start, i); i += sep.length; start = i; continue
+                }
+            }
+            i++
+        }
+        parts += s.substring(start)
+        return parts
     }
 
     private fun tokenize(s: String): List<String> {
@@ -145,7 +173,8 @@ class MiniOs(context: Context) {
             "ls" -> {
                 val long = a.contains("-l")
                 val d = resolve(a.firstOrNull { !it.startsWith("-") } ?: ".")
-                if (d.isFile) R(d.name)
+                if (!d.exists()) R("ls: no such file or directory: ${a.firstOrNull { !it.startsWith("-") }}", false)
+                else if (d.isFile) R(d.name)
                 else R(d.listFiles()?.sortedBy { it.name }?.joinToString("\n") { f ->
                     if (long) "%s %8d %s %s".format(if (f.isDirectory) "d" else "-", f.length(),
                         SimpleDateFormat("MMM dd HH:mm", Locale.US).format(Date(f.lastModified())),
@@ -170,8 +199,10 @@ class MiniOs(context: Context) {
                     f.deleteRecursively()
                 }; R("")
             }
-            "cp" -> { resolve(a[0]).copyRecursively(resolve(a[1]).let { if (it.isDirectory) File(it, resolve(a[0]).name) else it }, true); R("") }
-            "mv" -> { val s = resolve(a[0]); var d = resolve(a[1]); if (d.isDirectory) d = File(d, s.name); s.renameTo(d); R("") }
+            "cp", "mv" -> if (a.size < 2) R("usage: ${t[0]} FROM TO", false) else if (!resolve(a[0]).exists()) R("${t[0]}: no such file: ${a[0]}", false) else when (t[0]) {
+              "cp" -> { resolve(a[0]).copyRecursively(resolve(a[1]).let { if (it.isDirectory) File(it, resolve(a[0]).name) else it }, true); R("") }
+              else -> { val s = resolve(a[0]); var d = resolve(a[1]); if (d.isDirectory) d = File(d, s.name); if (s.renameTo(d)) R("") else R("mv: failed", false) }
+            }
             "write" -> { val f = resolve(a[0]); f.parentFile?.mkdirs(); f.writeText(a.drop(1).joinToString(" ").replace("\\n", "\n")); R("") }
             "head" -> R(text().lines().take(a.firstOrNull { it.startsWith("-") }?.drop(1)?.toIntOrNull() ?: 10).joinToString("\n"))
             "tail" -> R(text().lines().takeLast(a.firstOrNull { it.startsWith("-") }?.drop(1)?.toIntOrNull() ?: 10).joinToString("\n"))
@@ -235,7 +266,7 @@ class MiniOs(context: Context) {
             "pkg" -> when (a.firstOrNull()) {
                 "list" -> R("Available packages:\n" + (StarterApps.all.keys + assetPackages()).sorted().joinToString("\n") { "  $it" })
                 "install" -> {
-                    val name = a.getOrNull(1) ?: return R("usage: pkg install NAME", false)
+                    val name = safe(a.getOrNull(1) ?: return R("usage: pkg install NAME", false))
                     val dir = File(root, "apps/$name")
                     when {
                         name in assetPackages() -> { dir.mkdirs(); installAsset(name, dir) }
@@ -244,11 +275,14 @@ class MiniOs(context: Context) {
                     }
                     R("Installed $name -> /apps/$name/index.html")
                 }
-                "remove" -> { File(root, "apps/${a.getOrNull(1)}").deleteRecursively(); R("Removed") }
+                "remove" -> {
+                    val dir = File(root, "apps/" + safe(a.getOrNull(1) ?: return R("usage: pkg remove NAME", false)))
+                    if (!dir.exists()) R("pkg: not installed", false) else { dir.deleteRecursively(); R("Removed") }
+                }
                 else -> R("usage: pkg list|install NAME|remove NAME", false)
             }
             "newapp" -> {
-                val name = a.firstOrNull() ?: return R("usage: newapp NAME", false)
+                val name = safe(a.firstOrNull() ?: return R("usage: newapp NAME", false))
                 val dir = File(root, "apps/$name").apply { mkdirs() }
                 File(dir, "index.html").writeText(StarterApps.blank(name))
                 R("Created /apps/$name/index.html — edit it, then: open /apps/$name")
@@ -256,6 +290,14 @@ class MiniOs(context: Context) {
             else -> R("msh: command not found: ${t[0]} (type 'help')", false)
         }
     }
+
+    private fun safe(name: String): String {
+        require(Regex("[A-Za-z0-9._-]+").matches(name) && name.trim('.').isNotEmpty()) { "invalid name: $name" }
+        return name
+    }
+
+    /** Runs JavaScript in the Mini OS engine. */
+    suspend fun evalJs(code: String): String = evalJsOrError(code)
 
     private suspend fun evalJsOrError(code: String): String =
         host?.evalJs(code) ?: "JS engine not ready (open the Mini OS tab once)."

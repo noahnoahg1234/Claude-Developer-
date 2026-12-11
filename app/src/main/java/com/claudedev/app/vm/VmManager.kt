@@ -89,15 +89,25 @@ class VmManager(context: Context) {
     }
 
     fun clone(vm: Vm, newName: String): Vm {
-        val copy = create(newName, vm.image)
+        // "demo-clone", then "demo-clone-2", … so cloning twice doesn't fail.
+        var unique = newName.trim(); var n = 2
+        while (find(unique) != null) unique = "${newName.trim()}-${n++}"
+        val copy = create(unique, vm.image)
         rootOf(vm).copyRecursively(rootOf(copy), overwrite = true)
-        copy.env.putAll(vm.env); copy.env["VM_NAME"] = newName
+        copy.env.putAll(vm.env); copy.env["VM_NAME"] = unique
         save()
         return copy
     }
 
+    /** Snapshot labels become folder names, so keep them to safe characters. */
+    private fun safeLabel(label: String): String {
+        val l = label.trim().replace(Regex("[^A-Za-z0-9._-]"), "_").trim('.')
+        require(l.isNotEmpty()) { "Invalid snapshot label: $label" }
+        return l
+    }
+
     fun snapshot(vm: Vm, label: String? = null): String {
-        val name = label?.takeIf { it.isNotBlank() }
+        val name = label?.takeIf { it.isNotBlank() }?.let { safeLabel(it) }
             ?: SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val dest = File(snapshotsDir, "${vm.id}/$name")
         dest.deleteRecursively()
@@ -110,7 +120,7 @@ class VmManager(context: Context) {
 
     fun restore(v: Vm, label: String): String {
         val vm = live(v)
-        val src = File(snapshotsDir, "${vm.id}/$label")
+        val src = File(snapshotsDir, "${vm.id}/${safeLabel(label)}")
         if (!src.exists()) return "No snapshot named $label"
         rootOf(vm).deleteRecursively()
         src.copyRecursively(rootOf(vm), overwrite = true)
@@ -126,7 +136,7 @@ class VmManager(context: Context) {
         val root = rootOf(vm).canonicalFile
         val virtual = if (path.startsWith("/")) path else "${vm.cwd.trimEnd('/')}/$path"
         val f = File(root, virtual.trimStart('/')).canonicalFile
-        require(f.path.startsWith(root.path)) { "Path escapes the VM: $path" }
+        require(f == root || f.path.startsWith(root.path + File.separator)) { "Path escapes the VM: $path" }
         return f
     }
 

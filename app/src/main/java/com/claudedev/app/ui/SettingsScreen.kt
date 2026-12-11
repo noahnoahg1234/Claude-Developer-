@@ -42,7 +42,7 @@ fun ConnectScreen(onConnected: () -> Unit) {
     ) {
         Text("✻", color = C.Orange, fontSize = 56.sp)
         Text("Claude Dev", fontSize = 32.sp, fontWeight = FontWeight.Bold)
-        Text("Claude Code for your phone", color = C.Muted)
+        Text("Build, run and test code with Claude, right on your phone", color = C.Muted)
         Spacer(Modifier.height(28.dp))
         Text("Enter your Claude connect code", fontWeight = FontWeight.SemiBold)
         Text("This is a Claude API key from the Claude Console (starts with sk-ant-). It stays on this phone.",
@@ -77,6 +77,7 @@ fun SettingsScreen(onDisconnected: () -> Unit) {
     var ask by remember { mutableStateOf(s.askBeforeActions) }
     var newCode by remember { mutableStateOf("") }
     var showCode by remember { mutableStateOf(false) }
+    var codeNote by remember { mutableStateOf("") }
     var phoneOn by remember { mutableStateOf(PhoneControlService.isEnabled) }
 
     // Refresh the accessibility status when returning from Android settings.
@@ -97,9 +98,13 @@ fun SettingsScreen(onDisconnected: () -> Unit) {
                 visualTransformation = if (showCode) VisualTransformation.None else PasswordVisualTransformation(), textStyle = Mono)
             Row {
                 TextButton(onClick = { showCode = !showCode }) { Text(if (showCode) "Hide" else "Show") }
-                TextButton(onClick = { if (Settings.looksValid(newCode)) { s.connectCode = newCode; newCode = "" } }) { Text("Save") }
+                TextButton(onClick = {
+                    if (Settings.looksValid(newCode)) { s.connectCode = newCode; newCode = ""; codeNote = "Saved." }
+                    else codeNote = "That doesn't look like a connect code (it should start with sk-ant-)."
+                }) { Text("Save") }
                 TextButton(onClick = { s.connectCode = ""; onDisconnected() }) { Text("Disconnect", color = C.Red) }
             }
+            if (codeNote.isNotEmpty()) Text(codeNote, color = if (codeNote == "Saved.") C.Green else C.Red, fontSize = 13.sp)
         }
 
         Section("Model") {
@@ -131,8 +136,15 @@ fun SettingsScreen(onDisconnected: () -> Unit) {
             }
         }
 
+        Section("Claude Projects folder") {
+            Text(app.projects.root.path, style = Mono)
+            Text(if (app.projects.isShared) "Your projects are in Documents/Claude Projects. Open them with any file manager or over USB."
+                else "Shared storage isn't available, so projects are kept in the app's own folder (removed if you uninstall).",
+                color = C.Muted, fontSize = 12.sp)
+        }
+
         Section("About") {
-            Text("Claude Dev 1.0 — VM Manager, Browser, Mini OS, Dev Tools and phone control for Claude.", color = C.Muted)
+            Text("Claude Dev ${com.claudedev.app.BuildConfig.VERSION_NAME} — Projects, Files, VM Manager, Browser, Mini OS, Dev Tools and phone control for Claude.", color = C.Muted)
         }
     }
 }

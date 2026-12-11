@@ -36,8 +36,10 @@ adb push prefs.xml /data/local/tmp/prefs.xml >/dev/null
 adb shell "run-as $PKG mkdir -p shared_prefs && cat /data/local/tmp/prefs.xml | run-as $PKG sh -c 'cat > shared_prefs/claude_dev.xml'"
 
 # 3. Chat with local slash commands (they run on the phone, no API call).
-start "--ei tab 0 --es run '/help;;/vm create demo web-server;;/vm exec demo ls -R /projects;;/os pkg install sheets;;/os open /apps/sheets;;/status'"
-shot 2-chat 10
+start "--ei tab 0 --es run '/projects;;/new demo-app web;;/files demo-app;;/os js var a=[3,1,2]; a.sort().join(\"-\");;/run welcome;;/vm create demo web-server;;/os pkg install sheets;;/os open /apps/sheets;;/status'"
+shot 2-chat 12
+echo "===== CLAUDE PROJECTS FOLDER ====="
+adb shell ls -la "'/sdcard/Documents/Claude Projects'" "'/sdcard/Documents/Claude Projects/welcome'" || true
 
 # 4. One real message: with the placeholder code the API must answer 401, and the app must
 #    show "Connect code rejected". This proves the Claude SDK builds and sends requests on Android.
@@ -46,12 +48,14 @@ shot 2b-chat-api 12
 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
 if adb shell cat /sdcard/ui.xml | grep -q "Connect code rejected"; then echo "API CHECK: PASS (got 401 handled)"; else echo "API CHECK: FAIL"; adb shell cat /sdcard/ui.xml | grep -o 'text="[^"]*"' | tail -15; fi
 
-start "--ei tab 2"; shot 3-vms
-start "--ei tab 3"; shot 4-minios-blank 6
-tap_text "Sample data" && shot 5-minios-sheets 3
-start "--ei tab 1"; shot 6-browser 12
-start "--ei tab 4"; shot 7-devtools
-start "--ei tab 5"; shot 8-settings 6
+start "--ei tab 1"; shot 3a-projects 5
+start "--ei tab 2 --es file welcome"; shot 3b-files 4
+start "--ei tab 2 --es file welcome/app.js"; shot 3c-file-editor 4
+start "--ei tab 4"; shot 3-vms
+start "--ei tab 5"; shot 4-minios 6
+start "--ei tab 3"; shot 6-browser 12
+start "--ei tab 6"; shot 7-devtools
+start "--ei tab 7"; shot 8-settings 6
 
 echo "===== CRASHES ====="
 adb logcat -b crash -d | head -150 || true

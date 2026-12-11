@@ -18,7 +18,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -28,7 +30,7 @@ import com.claudedev.app.agent.AgentListener
 import com.claudedev.app.agent.ClaudeAgent
 import com.claudedev.app.agent.DevUtils
 import com.claudedev.app.agent.Effort
-import com.claudedev.app.agent.PhoneTools
+import com.claudedev.app.Tabs
 import com.claudedev.app.phone.PhoneControlService
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -77,7 +79,7 @@ class ChatViewModel : ViewModel() {
         val a = agent() ?: run { add(Kind.ERROR, "Not connected. Add your Claude connect code in Settings (/connect)."); return }
         busy.value = true
         job = viewModelScope.launch {
-            try { a.send(text, PhoneTools.SYSTEM_PROMPT, listener) }
+            try { a.send(text, app.tools.systemPrompt(), listener) }
             finally { busy.value = false; status.value = ""; drain() }
         }
     }
@@ -113,7 +115,7 @@ class ChatViewModel : ViewModel() {
         approval.value = null
     }
 
-    /** Claude Code style slash commands. */
+    /** Slash commands that run on the phone without asking Claude. */
     private fun command(line: String) {
         val parts = line.split(" ", limit = 2)
         val arg = parts.getOrNull(1)?.trim().orEmpty()
@@ -129,7 +131,19 @@ class ChatViewModel : ViewModel() {
             "/help" -> add(Kind.SYSTEM, HELP)
             "/todo" -> add(Kind.SYSTEM, app.tools.workspace.todos.joinToString("\n") { (st, t) -> "${if (st == "done") "☑" else if (st == "in_progress") "◐" else "☐"} $t" }.ifEmpty { "No plan yet." })
             "/memory" -> add(Kind.SYSTEM, app.tools.workspace.memory())
-            "/files" -> add(Kind.RESULT, app.tools.workspace.list(arg.ifEmpty { "/" }))
+            "/files" -> run { withContext(Dispatchers.IO) { app.tools.workspace.list(arg) } }
+            "/projects" -> run { app.tools.execute("project_list", emptyMap()).text }
+            "/project" -> if (arg.isEmpty()) add(Kind.SYSTEM, "Active project: ${app.projects.active.value ?: "none"}. Use /project NAME")
+                else run { app.tools.execute("project_open", mapOf("name" to arg)).text.lines().first() }
+            "/new" -> run {
+                val (n, t) = arg.split(" ", limit = 2).let { it[0] to (it.getOrNull(1)?.trim() ?: "web") }
+                if (n.isEmpty()) "usage: /new NAME [web|javascript|shell|blank]"
+                else withContext(Dispatchers.IO) { app.projects.create(n, t).also { app.projects.setActive(it.name) }.let { "Created ${it.name} (${it.kind}) in ${app.projects.root.path}" } }
+            }
+            "/run" -> run {
+                val name = arg.ifEmpty { app.projects.active.value ?: "" }
+                if (name.isEmpty()) "usage: /run PROJECT" else app.tools.execute("project_run", mapOf("name" to name)).text
+            }
             "/clear" -> { agent?.clear(); items.clear(); add(Kind.SYSTEM, "Conversation cleared.") }
             "/model" -> if (arg.isEmpty()) add(Kind.SYSTEM, "Model: ${s.model}\nAvailable: ${ClaudeAgent.MODELS.joinToString()}")
                 else { s.model = arg; add(Kind.SYSTEM, "Model set to $arg") }
@@ -149,13 +163,13 @@ class ChatViewModel : ViewModel() {
             "/os" -> run { app.miniOs.run(arg) }
             "/js" -> run { app.miniOs.run("js $arg") }
             "/vm" -> run { vmCommand(arg) }
-            "/browse" -> { openTab(1); run { app.browser.open(arg.ifEmpty { "https://www.google.com" }) } }
+            "/browse" -> { openTab(Tabs.BROWSER); run { app.browser.open(arg.ifEmpty { "https://www.google.com" }) } }
             "/read" -> run { app.browser.readText() }
             "/shell", "/sh" -> run { DevUtils.shell(app, arg) }
             "/http" -> run { val (m, u) = arg.split(" ", limit = 2).let { (it.getOrNull(0) ?: "GET") to (it.getOrNull(1) ?: "") }; DevUtils.http(m, u, emptyMap(), null) }
             "/device" -> add(Kind.RESULT, DevUtils.deviceInfo(app))
             "/logcat" -> run { DevUtils.logcat(80) }
-            "/connect", "/settings" -> openTab(5)
+            "/connect", "/settings" -> openTab(Tabs.SETTINGS)
             "/stop" -> stop()
             else -> add(Kind.ERROR, "Unknown command ${parts[0]}. Type /help")
         }
@@ -180,14 +194,18 @@ class ChatViewModel : ViewModel() {
         val WELCOME = """
             ✻ Welcome to Claude Dev
             Ask Claude to build, test and run code, browse the web, or use apps on your phone.
+            Your projects are saved in Documents/Claude Projects.
             Type /help for commands.
         """.trimIndent()
         val HELP = """
             Chat
-              /help /clear /status /stop /tools /todo /memory /files
+              /help /clear /status /stop /tools /todo /memory
               /model [id]    /effort low|medium|high|xhigh|max
               /mode ask|auto (ask before phone actions)
               /connect       connect code & settings
+            Projects (Documents/Claude Projects)
+              /projects   /project NAME (set active)   /files [PATH]
+              /new NAME [web|javascript|shell|blank]   /run [NAME]
             Phone
               /apps [filter]  /open APP  /screen  /back  /home
             Dev
@@ -205,7 +223,11 @@ fun ChatScreen(openTab: (Int) -> Unit, vm: ChatViewModel = viewModel()) {
     LaunchedEffect(startup.size) {
         while (startup.isNotEmpty()) vm.submit(startup.removeAt(0))
     }
-    var input by remember { mutableStateOf("") }
+    var input by remember { mutableStateOf(TextFieldValue("")) }
+    val draft = ClaudeDevApp.instance.chatDraft
+    LaunchedEffect(draft.value) {
+        if (draft.value.isNotEmpty()) { input = TextFieldValue(draft.value, TextRange(draft.value.length)); draft.value = "" }
+    }
     val list = rememberLazyListState()
     LaunchedEffect(vm.items.size) { if (vm.items.isNotEmpty()) list.animateScrollToItem(vm.items.size - 1) }
 
@@ -236,11 +258,11 @@ fun ChatScreen(openTab: (Int) -> Unit, vm: ChatViewModel = viewModel()) {
                     focusedIndicatorColor = C.Surface, unfocusedIndicatorColor = C.Surface,
                 ),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { vm.submit(input); input = "" }),
+                keyboardActions = KeyboardActions(onSend = { vm.submit(input.text); input = TextFieldValue("") }),
                 maxLines = 6,
             )
             if (vm.busy.value) IconButton(onClick = { vm.stop() }) { Icon(Icons.Default.Stop, "Stop", tint = C.Red) }
-            else IconButton(onClick = { vm.submit(input); input = "" }) { Icon(Icons.AutoMirrored.Filled.Send, "Send", tint = C.Orange) }
+            else IconButton(onClick = { vm.submit(input.text); input = TextFieldValue("") }) { Icon(Icons.AutoMirrored.Filled.Send, "Send", tint = C.Orange) }
         }
     }
 

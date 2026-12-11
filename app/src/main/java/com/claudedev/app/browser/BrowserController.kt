@@ -45,6 +45,9 @@ class BrowserController(private val appContext: Context) {
     val tabs = mutableStateListOf(Tab(0, "https://www.google.com", "New tab"))
     val activeTab = mutableStateOf(0)
     val console = mutableStateListOf<String>()
+    /** Console messages ever received (the list itself keeps only the last 500). */
+    var consoleTotal = 0
+        private set
     private var nextTabId = 1
     private var pageLoaded: CompletableDeferred<Unit>? = null
 
@@ -56,6 +59,9 @@ class BrowserController(private val appContext: Context) {
             settings.useWideViewPort = true
             settings.builtInZoomControls = true
             settings.displayZoomControls = false
+            // Lets project pages (file://…/Claude Projects/…) open here; other sites still can't read files.
+            @Suppress("DEPRECATION")
+            settings.allowFileAccess = true
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView, u: String, favicon: Bitmap?) {
                     loading.value = true; pageUrl.value = u
@@ -71,6 +77,7 @@ class BrowserController(private val appContext: Context) {
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView, p: Int) { loadProgress.value = p }
                 override fun onConsoleMessage(m: ConsoleMessage): Boolean {
+                    consoleTotal++
                     console.add("[${m.messageLevel()}] ${m.message()} (${m.sourceId().substringAfterLast('/')}:${m.lineNumber()})")
                     if (console.size > 500) console.removeAt(0)
                     return true

@@ -18,6 +18,9 @@ import com.anthropic.models.beta.messages.BetaTool
 import com.anthropic.models.beta.messages.BetaToolResultBlockParam
 import com.anthropic.models.beta.messages.MessageCreateParams
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** One tool Claude can call. [schema] maps property name -> JSON schema map. */
@@ -80,12 +83,14 @@ class ClaudeAgent(
     private val toolsByName = tools.associateBy { it.name }
 
     @Volatile private var cancelled = false
+    /** One turn at a time: a stopped turn may still be finishing its HTTP call when the next message is sent. */
+    private val turnLock = Mutex()
 
     fun clear() = history.clear()
     fun cancel() { cancelled = true }
     val turnCount: Int get() = history.size
 
-    suspend fun send(userText: String, systemPrompt: String, listener: AgentListener) =
+    suspend fun send(userText: String, systemPrompt: String, listener: AgentListener) = turnLock.withLock {
         withContext(Dispatchers.IO) {
             cancelled = false
             val start = history.size
@@ -140,6 +145,9 @@ class ClaudeAgent(
                     return@withContext
                 }
 
+                // Stopped while the request was in flight: drop the reply so history stays valid.
+                if (cancelled) { dropIfOnlyPrompt(start); break }
+                ensureActive()
                 // Keep the full assistant message (thinking blocks included) in history.
                 history += response.toParam()
                 val toolUses = response.content().mapNotNull { it.toolUse().orElse(null) }
@@ -199,6 +207,8 @@ class ClaudeAgent(
                 // All tool results go back in one user message.
                 history += BetaMessageParam.ofUserOfContentBlockParams(results)
                 pending = emptyList()
+                if (iterations >= maxIterations)
+                    listener.onAssistantText("⚠ Stopped after $maxIterations steps. Send \"continue\" to keep going.")
             }
             } finally {
                 // If we were stopped mid-turn, answer the open tool calls so the
@@ -210,6 +220,7 @@ class ClaudeAgent(
                 listener.onStatus("")
             }
         }
+    }
 
     private fun dropIfOnlyPrompt(start: Int) {
         if (history.size == start + 1) history.removeAt(start)
