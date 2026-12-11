@@ -195,7 +195,7 @@ func install() bool {
 	}
 
 	// 4. Claude Code.
-	if claude, err := exec.LookPath("claude"); err == nil {
+	if claude := findClaude(); claude != "" {
 		_ = exec.Command(claude, "mcp", "remove", "--scope", "user", serverName).Run()
 		out, err := exec.Command(claude, "mcp", "add", "--scope", "user", "--transport", "http", serverName, cfg.url(),
 			"--header", "Authorization: Bearer "+cfg.Token).CombinedOutput()
@@ -203,6 +203,15 @@ func install() bool {
 			say("[X] Claude Code: %v %s", err, strings.TrimSpace(string(out)))
 		} else {
 			say("[OK] Added to Claude Code (all folders)")
+			added++
+		}
+	} else if path := claudeCodeConfig(); path != "" {
+		// The claude command isn't on this window's PATH, but Claude Code has been used here:
+		// add the server to its user settings file directly.
+		if err := addToClaudeCode(path, cfg); err != nil {
+			say("[X] Claude Code (%s): %v", path, err)
+		} else {
+			say("[OK] Added to Claude Code (%s)", path)
 			added++
 		}
 	} else {
@@ -215,7 +224,7 @@ func install() bool {
 		return false
 	}
 	say("Done. Restart Claude Desktop (quit it fully, then open it), then ask Claude to")
-	say("\"use claude-dev to list my projects\". In Claude Code, /mcp shows claude-dev.")
+	say("\"use claude-dev to list my projects\". In Claude Code, close it and start it again; then /mcp shows claude-dev.")
 	say("If the phone's Wi-Fi address changes, make a new installer in Claude Dev and run it again.")
 	return true
 }
@@ -226,10 +235,12 @@ func uninstall() {
 			say("[OK] Removed from Claude Desktop (%s)", path)
 		}
 	}
-	if claude, err := exec.LookPath("claude"); err == nil {
+	if claude := findClaude(); claude != "" {
 		if exec.Command(claude, "mcp", "remove", "--scope", "user", serverName).Run() == nil {
 			say("[OK] Removed from Claude Code")
 		}
+	} else if path := claudeCodeConfig(); path != "" && removeFromDesktop(path) == nil {
+		say("[OK] Removed from Claude Code")
 	}
 	dir := installDir()
 	_ = os.Remove(filepath.Join(dir, configName))
@@ -271,7 +282,9 @@ func readDesktop(path string) (map[string]any, error) {
 	if len(bytes.TrimSpace(b)) == 0 {
 		return root, nil
 	}
-	if err := json.Unmarshal(b, &root); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber() // keep big numbers exactly as they were
+	if err := dec.Decode(&root); err != nil {
 		return nil, fmt.Errorf("its settings file isn't valid JSON, so it was left alone (%v)", err)
 	}
 	return root, nil
@@ -312,6 +325,68 @@ func removeFromDesktop(path string) error {
 		return errors.New("not there")
 	}
 	delete(servers, serverName)
+	return writeDesktop(path, root)
+}
+
+// findClaude finds the claude command, also in the places its installers use when
+// they aren't on PATH (common when the installer is opened by double-clicking).
+func findClaude() string {
+	if p, err := exec.LookPath("claude"); err == nil {
+		return p
+	}
+	home, _ := os.UserHomeDir()
+	var spots []string
+	if runtime.GOOS == "windows" {
+		spots = []string{
+			filepath.Join(home, ".local", "bin", "claude.exe"),
+			filepath.Join(os.Getenv("APPDATA"), "npm", "claude.cmd"),
+		}
+	} else {
+		spots = []string{
+			filepath.Join(home, ".local", "bin", "claude"),
+			filepath.Join(home, ".claude", "local", "claude"),
+			filepath.Join(home, ".npm-global", "bin", "claude"),
+			"/opt/homebrew/bin/claude",
+			"/usr/local/bin/claude",
+		}
+	}
+	for _, p := range spots {
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+			return p
+		}
+	}
+	return ""
+}
+
+// claudeCodeConfig is Claude Code's user settings file, if Claude Code has been used here.
+func claudeCodeConfig() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	p := filepath.Join(home, ".claude.json")
+	if _, err := os.Stat(p); err != nil {
+		return ""
+	}
+	return p
+}
+
+// addToClaudeCode adds the phone to Claude Code's user-scope MCP servers.
+func addToClaudeCode(path string, cfg config) error {
+	root, err := readDesktop(path)
+	if err != nil {
+		return err
+	}
+	servers, _ := root["mcpServers"].(map[string]any)
+	if servers == nil {
+		servers = map[string]any{}
+	}
+	servers[serverName] = map[string]any{
+		"type":    "http",
+		"url":     cfg.url(),
+		"headers": map[string]string{"Authorization": "Bearer " + cfg.Token},
+	}
+	root["mcpServers"] = servers
 	return writeDesktop(path, root)
 }
 
