@@ -61,6 +61,23 @@ start "--ei tab 1"; shot 3a-projects 5
 start "--ei tab 2 --es file welcome"; shot 3b-files 4
 start "--ei tab 2 --es file welcome/app.js"; shot 3c-code-view 4
 start "--ei tab 2 --es file welcome/index.html"; shot 3d-code-view-html 4
+# Edit mode: tap the pencil, put the cursor at the end of line 3 (<head>), type, and press Enter (auto-indent).
+start "--ei tab 2 --es file welcome/app.js"; sleep 3
+tap_desc() {
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+  local b; b=$(adb shell cat /sdcard/ui.xml | grep -o "content-desc=\"$1\"[^>]*bounds=\"\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]\"" | head -1 | grep -o '\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]')
+  [ -z "$b" ] && { echo "tap_desc: '$1' not found"; return 1; }
+  local n; n=($(echo "$b" | tr -d '[]' | tr ',' ' '))
+  adb shell input tap $(( (n[0] + n[2]) / 2 )) $(( (n[1] + n[3]) / 2 )); echo "tapped '$1'"
+}
+tap_desc "Edit"; sleep 1
+adb shell input tap 700 545; sleep 1          # end of line 6 "});"
+adb shell input keyevent KEYCODE_MOVE_END
+adb shell input keyevent KEYCODE_ENTER
+adb shell input text "function%sgreet(name)%s{"
+adb shell input keyevent KEYCODE_ENTER
+adb shell input text "return%s'Hi%s'%s+%sname;"
+shot 3e-code-editing 2
 start "--ei tab 4"; shot 3-vms
 start "--ei tab 5"; shot 4-minios 6
 start "--ei tab 3"; shot 6-browser 12
