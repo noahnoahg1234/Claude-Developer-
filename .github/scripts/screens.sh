@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Installs Claude Dev on the emulator, opens every screen, saves screenshots,
+# and reports crashes. Screenshots are printed as base64 between markers so
+# they can be read back from the job log.
+set -u
+PKG=com.claudedev.app
+APK=app/build/outputs/apk/debug/app-debug.apk
+mkdir -p shots
+shot() { sleep "${2:-4}"; adb exec-out screencap -p > "shots/$1.png"; echo "shot $1: $(stat -c %s shots/$1.png) bytes"; }
+start() { adb shell am start -n $PKG/.MainActivity "$@" >/dev/null; }
+tap_text() {  # tap the first on-screen element whose text matches
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+  local b; b=$(adb shell cat /sdcard/ui.xml | grep -o "text=\"$1\"[^>]*bounds=\"\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]\"" | head -1 | grep -o '\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]')
+  [ -z "$b" ] && { echo "tap_text: '$1' not found"; return 1; }
+  local n; n=($(echo "$b" | tr -d '[]' | tr ',' ' '))
+  adb shell input tap $(( (n[0] + n[2]) / 2 )) $(( (n[1] + n[3]) / 2 )); echo "tapped '$1'"
+}
+
+adb install -r "$APK" || exit 1
+adb logcat -c
+
+# 1. First launch: the connect screen.
+start; shot 1-connect 6
+
+# 2. Skip the connect screen with a placeholder code (never sent anywhere: no message is sent to Claude).
+adb shell am force-stop $PKG
+cat > prefs.xml <<'XML'
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map><string name="connect_code">sk-ant-placeholder-for-screenshots-0000</string><boolean name="ask_before_actions" value="true" /></map>
+XML
+adb push prefs.xml /data/local/tmp/prefs.xml >/dev/null
+adb shell "run-as $PKG mkdir -p shared_prefs && cat /data/local/tmp/prefs.xml | run-as $PKG sh -c 'cat > shared_prefs/claude_dev.xml'"
+
+# 3. Chat with local slash commands (they run on the phone, no API call).
+start --ei tab 0 --es run "/help;;/vm create demo web-server;;/vm exec demo ls -R /projects;;/os pkg install sheets;;/os open /apps/sheets;;/status"
+shot 2-chat 10
+
+start --ei tab 2; shot 3-vms
+start --ei tab 3; shot 4-minios-blank 6
+tap_text "Sample data" && shot 5-minios-sheets 3
+start --ei tab 1; shot 6-browser 12
+start --ei tab 4; shot 7-devtools
+start --ei tab 5; shot 8-settings
+
+echo "===== CRASHES ====="
+adb logcat -d | grep -E -A 30 "FATAL EXCEPTION" | head -150 || true
+echo "===== APP ERRORS ====="
+adb logcat -d '*:E' | grep -i -E "claudedev|AndroidRuntime|chromium.*Uncaught" | head -60 || true
+echo "===== END LOGS ====="
+
+for f in shots/*.png; do
+  n=$(basename "$f" .png)
+  if command -v convert >/dev/null; then convert "$f" -resize 50% -quality 70 "shots/$n.jpg"; out="shots/$n.jpg"; else out="$f"; fi
+  echo "=====SHOT $n $(basename "$out")====="; base64 -w 0 "$out"; echo; echo "=====END SHOT====="
+done

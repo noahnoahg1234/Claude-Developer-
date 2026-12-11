@@ -2,7 +2,12 @@ package com.claudedev.app.phone
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.graphics.Bitmap
 import android.graphics.Path
+import android.os.Build
+import android.util.Base64
+import android.view.Display
+import java.io.ByteArrayOutputStream
 import android.graphics.Rect
 import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
@@ -23,7 +28,51 @@ class PhoneControlService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        event?.packageName?.let { lastPackage = it.toString() }
+        event ?: return
+        if (event.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) {
+            val text = event.text.joinToString(" ").trim()
+            if (text.isNotEmpty()) synchronized(notifications) {
+                notifications.addLast("${java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date())} [${event.packageName}] $text")
+                while (notifications.size > 50) notifications.removeFirst()
+            }
+            return
+        }
+        event.packageName?.let { lastPackage = it.toString() }
+    }
+
+    /** A JPEG of the screen (Android 11+), scaled so the long edge is at most 1280 px. */
+    data class Shot(val jpegBase64: String, val screenW: Int, val screenH: Int, val imageW: Int, val imageH: Int)
+
+    suspend fun screenshot(): Shot? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return suspendCancellableCoroutine { cont ->
+            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                override fun onSuccess(result: ScreenshotResult) {
+                    val shot = runCatching {
+                        val hw = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
+                        val bmp = hw!!.copy(Bitmap.Config.ARGB_8888, false)
+                        result.hardwareBuffer.close()
+                        val scale = minOf(1f, 1280f / maxOf(bmp.width, bmp.height))
+                        val out = if (scale < 1f) Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true) else bmp
+                        val bytes = ByteArrayOutputStream().also { out.compress(Bitmap.CompressFormat.JPEG, 70, it) }.toByteArray()
+                        Shot(Base64.encodeToString(bytes, Base64.NO_WRAP), bmp.width, bmp.height, out.width, out.height)
+                    }.getOrNull()
+                    if (cont.isActive) cont.resume(shot)
+                }
+                override fun onFailure(errorCode: Int) { if (cont.isActive) cont.resume(null) }
+            })
+        }
+    }
+
+    /** Waits until some text appears on screen. */
+    suspend fun waitForText(text: String, timeoutMs: Long): Boolean {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) {
+            val root = rootInActiveWindow
+            if (root != null && root.findAccessibilityNodeInfosByText(text).isNotEmpty()) return true
+            kotlinx.coroutines.delay(400)
+        }
+        return false
     }
 
     override fun onInterrupt() {}
@@ -150,6 +199,7 @@ class PhoneControlService : AccessibilityService() {
         @Volatile var instance: PhoneControlService? = null
             private set
         @Volatile var lastPackage: String = ""
+        val notifications = ArrayDeque<String>()
         private val nodeIndex = mutableListOf<AccessibilityNodeInfo>()
         val isEnabled: Boolean get() = instance != null
     }

@@ -17,7 +17,38 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Build debug APK
         run: ./gradlew assembleDebug --no-daemon --stacktrace
+      - name: Lint
+        run: |
+          ./gradlew lintDebug --no-daemon || true
+          echo "===== LINT ====="
+          grep -E "^[^ ].*: (Error|Warning):" app/build/reports/lint.txt | head -80 || true
+          tail -1 app/build/reports/lint.txt || true
       - uses: actions/upload-artifact@v4
         with:
           name: ClaudeDev-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+
+  emulator:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ClaudeDev-debug-apk
+          path: app/build/outputs/apk/debug
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run app on emulator and take screenshots
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash .github/scripts/screens.sh

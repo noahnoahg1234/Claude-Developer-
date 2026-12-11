@@ -63,20 +63,30 @@ class ChatViewModel : ViewModel() {
 
     private fun add(kind: Kind, text: String) { items.add(ChatItem(kind, text)) }
 
+    private val queue = ArrayDeque<String>()
+
+    /** Runs the next message typed while Claude was busy. */
+    private fun drain() { if (!busy.value) queue.removeFirstOrNull()?.let { submit(it) } }
+
     fun submit(raw: String) {
         val text = raw.trim()
-        if (text.isEmpty() || busy.value) return
+        if (text.isEmpty()) return
+        if (busy.value) { queue.addLast(text); add(Kind.SYSTEM, "Queued: $text"); return }
         add(Kind.USER, text)
         if (text.startsWith("/")) { command(text); return }
         val a = agent() ?: run { add(Kind.ERROR, "Not connected. Add your Claude connect code in Settings (/connect)."); return }
         busy.value = true
         job = viewModelScope.launch {
             try { a.send(text, PhoneTools.SYSTEM_PROMPT, listener) }
-            finally { busy.value = false; status.value = "" }
+            finally { busy.value = false; status.value = ""; drain() }
         }
     }
 
-    fun stop() { agent?.cancel(); job?.cancel(); busy.value = false; status.value = ""; add(Kind.SYSTEM, "Stopped.") }
+    fun stop() {
+        agent?.cancel(); job?.cancel(); queue.clear()
+        approval.value?.answer?.complete(false); approval.value = null
+        busy.value = false; status.value = ""; add(Kind.SYSTEM, "Stopped.")
+    }
 
     private val listener = object : AgentListener {
         override fun onAssistantText(text: String) = ui { add(Kind.CLAUDE, text) }
@@ -112,11 +122,14 @@ class ChatViewModel : ViewModel() {
             busy.value = true
             viewModelScope.launch {
                 val out = try { block() } catch (e: Exception) { "Error: ${e.message}" }
-                add(Kind.RESULT, out.ifEmpty { "(no output)" }); busy.value = false
+                add(Kind.RESULT, out.ifEmpty { "(no output)" }); busy.value = false; drain()
             }
         }
         when (parts[0]) {
             "/help" -> add(Kind.SYSTEM, HELP)
+            "/todo" -> add(Kind.SYSTEM, app.tools.workspace.todos.joinToString("\n") { (st, t) -> "${if (st == "done") "☑" else if (st == "in_progress") "◐" else "☐"} $t" }.ifEmpty { "No plan yet." })
+            "/memory" -> add(Kind.SYSTEM, app.tools.workspace.memory())
+            "/files" -> add(Kind.RESULT, app.tools.workspace.list(arg.ifEmpty { "/" }))
             "/clear" -> { agent?.clear(); items.clear(); add(Kind.SYSTEM, "Conversation cleared.") }
             "/model" -> if (arg.isEmpty()) add(Kind.SYSTEM, "Model: ${s.model}\nAvailable: ${ClaudeAgent.MODELS.joinToString()}")
                 else { s.model = arg; add(Kind.SYSTEM, "Model set to $arg") }
@@ -171,7 +184,7 @@ class ChatViewModel : ViewModel() {
         """.trimIndent()
         val HELP = """
             Chat
-              /help /clear /status /stop /tools
+              /help /clear /status /stop /tools /todo /memory /files
               /model [id]    /effort low|medium|high|xhigh|max
               /mode ask|auto (ask before phone actions)
               /connect       connect code & settings
@@ -188,6 +201,10 @@ class ChatViewModel : ViewModel() {
 @Composable
 fun ChatScreen(openTab: (Int) -> Unit, vm: ChatViewModel = viewModel()) {
     vm.openTab = openTab
+    LaunchedEffect(Unit) {
+        val app = ClaudeDevApp.instance
+        while (app.startupCommands.isNotEmpty()) vm.submit(app.startupCommands.removeAt(0))
+    }
     var input by remember { mutableStateOf("") }
     val list = rememberLazyListState()
     LaunchedEffect(vm.items.size) { if (vm.items.isNotEmpty()) list.animateScrollToItem(vm.items.size - 1) }

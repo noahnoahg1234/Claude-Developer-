@@ -5,6 +5,8 @@ import android.content.res.Resources
 import com.claudedev.app.browser.BrowserController
 import com.claudedev.app.minios.MiniOs
 import com.claudedev.app.phone.AppControl
+import com.claudedev.app.phone.Hardware
+import com.claudedev.app.phone.Workspace
 import com.claudedev.app.phone.PhoneControlService
 import com.claudedev.app.vm.VmManager
 import kotlinx.coroutines.Dispatchers
@@ -14,6 +16,7 @@ import kotlinx.coroutines.withContext
 private fun str(desc: String) = mapOf("type" to "string", "description" to desc)
 private fun int(desc: String) = mapOf("type" to "integer", "description" to desc)
 private fun bool(desc: String) = mapOf("type" to "boolean", "description" to desc)
+private fun arr(desc: String, item: Map<String, Any>) = mapOf("type" to "array", "description" to desc, "items" to item)
 private fun enumOf(desc: String, vararg v: String) = mapOf("type" to "string", "enum" to v.toList(), "description" to desc)
 
 /** Every tool Claude Dev gives Claude, plus the code that runs each one. */
@@ -23,6 +26,8 @@ class PhoneTools(
     private val vms: VmManager,
     private val os: MiniOs,
     private val browser: BrowserController,
+    private val hw: Hardware,
+    val workspace: Workspace,
 ) : ToolExecutor {
 
     val specs: List<ToolSpec> = listOf(
@@ -86,6 +91,42 @@ class PhoneTools(
         ToolSpec("browser_js", "Run JavaScript on the current page and return the result.", mapOf("code" to str("JS expression")), listOf("code")),
         ToolSpec("browser_nav", "Go back, forward or reload.", mapOf("action" to enumOf("Action", "back", "forward", "reload")), listOf("action")),
 
+        // --- Seeing the phone ---
+        ToolSpec("phone_screenshot", "Take a screenshot of the phone screen and look at it (Android 11+). Use it when phone_read_screen is not enough, e.g. for images, games, maps or canvas apps. The reply says how to turn image pixels into tap coordinates.",
+            emptyMap()),
+        ToolSpec("phone_wait_for", "Wait until some text appears on screen (up to 'seconds', default 10). Use after opening apps or pages.",
+            mapOf("text" to str("Text to wait for"), "seconds" to int("Timeout in seconds")), listOf("text")),
+        ToolSpec("phone_notifications", "Read the latest notifications the phone received (captured while phone control is on).", emptyMap()),
+
+        // --- Hardware ---
+        ToolSpec("phone_hardware", "Use phone hardware: battery, network, flashlight on/off, media volume (get or set 0-100), vibrate.",
+            mapOf("action" to enumOf("What to do", "battery", "network", "torch_on", "torch_off", "volume", "vibrate"),
+                "value" to int("Volume percent for 'volume', or milliseconds for 'vibrate'")), listOf("action"), sensitive = true),
+        ToolSpec("phone_clipboard", "Read or write the clipboard.",
+            mapOf("action" to enumOf("get or set", "get", "set"), "text" to str("Text to copy for 'set'")), listOf("action")),
+        ToolSpec("speak", "Say text out loud with the phone's text-to-speech.", mapOf("text" to str("What to say")), listOf("text")),
+        ToolSpec("set_alarm", "Set an alarm (hour + minute) or a countdown timer (seconds) in the phone's Clock app.",
+            mapOf("hour" to int("Alarm hour 0-23"), "minute" to int("Alarm minute"), "timer_seconds" to int("Timer length instead of an alarm"),
+                "label" to str("Label")), sensitive = true),
+
+        // --- Claude's workspace, memory and plan ---
+        ToolSpec("file_list", "List files in Claude's workspace folder (persistent, private to Claude Dev).",
+            mapOf("path" to str("Folder inside the workspace, default /"))),
+        ToolSpec("file_read", "Read a file from the workspace.", mapOf("path" to str("Path")), listOf("path")),
+        ToolSpec("file_write", "Create or overwrite a file in the workspace. Set append=true to add to the end.",
+            mapOf("path" to str("Path"), "content" to str("Content"), "append" to bool("Append instead of overwrite")), listOf("path", "content")),
+        ToolSpec("file_edit", "Replace one exact piece of text in a workspace file (it must appear exactly once).",
+            mapOf("path" to str("Path"), "old_text" to str("Exact text to replace"), "new_text" to str("Replacement")), listOf("path", "old_text", "new_text")),
+        ToolSpec("file_delete", "Delete a file or folder in the workspace.", mapOf("path" to str("Path")), listOf("path"), sensitive = true),
+        ToolSpec("memory_read", "Read your long-term memory: notes you saved about the user and their projects in past conversations. Check it at the start of new tasks.",
+            emptyMap()),
+        ToolSpec("memory_save", "Save a note to long-term memory so you remember it in future conversations (preferences, project facts). replace=true rewrites the whole memory.",
+            mapOf("note" to str("The note"), "replace" to bool("Replace all memory with this text")), listOf("note")),
+        ToolSpec("todo_write", "Write your task plan for multi-step work. Send the whole list each time with each item's status. The user sees it in the chat.",
+            mapOf("items" to arr("Tasks", mapOf("type" to "object", "properties" to mapOf(
+                "task" to str("What to do"), "status" to enumOf("Status", "pending", "in_progress", "done")),
+                "required" to listOf("task", "status")))), listOf("items")),
+
         // --- Dev tools ---
         ToolSpec("http_request", "Make an HTTP request (API testing).",
             mapOf("method" to str("GET, POST, PUT, PATCH, DELETE"), "url" to str("URL"),
@@ -101,7 +142,76 @@ class PhoneTools(
     private fun Map<String, Any?>.b(k: String) = this[k] == true || this[k]?.toString() == "true"
     private fun vm(input: Map<String, Any?>) = vms.find(input.s("vm") ?: "") ?: throw IllegalArgumentException("No VM named ${input.s("vm")}")
 
-    override suspend fun execute(name: String, input: Map<String, Any?>): String = when (name) {
+    override suspend fun execute(name: String, input: Map<String, Any?>): ToolOutput = when (name) {
+        "phone_screenshot" -> {
+            val shot = service().screenshot() ?: throw IllegalStateException("Screenshot failed (needs Android 11+, and the screen must be on).")
+            val f = shot.screenW.toFloat() / shot.imageW
+            ToolOutput("Screen ${shot.screenW}x${shot.screenH} px, image ${shot.imageW}x${shot.imageH}. " +
+                "To tap a point in the image, multiply its x and y by ${"%.3f".format(f)} and use phone_tap with x/y.", shot.jpegBase64)
+        }
+        else -> ToolOutput(text(name, input))
+    }
+
+    private suspend fun text(name: String, input: Map<String, Any?>): String = when (name) {
+        "phone_wait_for" -> if (service().waitForText(input.s("text")!!, (input.i("seconds") ?: 10).coerceIn(1, 60) * 1000L))
+            "\"${input.s("text")}\" is on screen." else "Timed out: \"${input.s("text")}\" did not appear."
+        "phone_notifications" -> synchronized(PhoneControlService.notifications) {
+            PhoneControlService.notifications.toList().takeLast(30).joinToString("\n")
+        }.ifEmpty { if (PhoneControlService.isEnabled) "No notifications captured yet." else "Phone control is off, so notifications are not captured." }
+        "phone_hardware" -> withContext(Dispatchers.Main) {
+            when (input.s("action")) {
+                "battery" -> hw.battery()
+                "network" -> hw.network()
+                "torch_on" -> hw.torch(true)
+                "torch_off" -> hw.torch(false)
+                "volume" -> hw.volume(input.i("value"))
+                "vibrate" -> hw.vibrate((input.i("value") ?: 300).toLong())
+                else -> throw IllegalArgumentException("Unknown action")
+            }
+        }
+        "phone_clipboard" -> withContext(Dispatchers.Main) {
+            if (input.s("action") == "set") hw.clipboardSet(input.s("text") ?: "") else hw.clipboardGet()
+        }
+        "speak" -> withContext(Dispatchers.Main) { hw.speak(input.s("text") ?: "") }
+        "set_alarm" -> withContext(Dispatchers.Main) {
+            val secs = input.i("timer_seconds")
+            val intent = if (secs != null) hw.timer(secs, input.s("label"))
+                else hw.alarm(input.i("hour") ?: throw IllegalArgumentException("hour is required"), input.i("minute") ?: 0, input.s("label"))
+            try { context.startActivity(intent); if (secs != null) "Timer set for ${secs}s" else "Alarm set for %02d:%02d".format(input.i("hour"), input.i("minute") ?: 0) }
+            catch (e: android.content.ActivityNotFoundException) { "No clock app can set alarms." }
+        }
+        "file_list" -> workspace.list(input.s("path") ?: "/")
+        "file_read" -> withContext(Dispatchers.IO) { workspace.resolve(input.s("path")!!).readText() }
+        "file_write" -> withContext(Dispatchers.IO) {
+            val f = workspace.resolve(input.s("path")!!); f.parentFile?.mkdirs()
+            if (input.b("append")) f.appendText(input.s("content") ?: "") else f.writeText(input.s("content") ?: "")
+            "Wrote ${f.length()} bytes to ${input.s("path")}"
+        }
+        "file_edit" -> withContext(Dispatchers.IO) {
+            val f = workspace.resolve(input.s("path")!!)
+            val old = input.s("old_text")!!; val body = f.readText()
+            require(old.isNotEmpty()) { "old_text is empty" }
+            var n = 0; var at = body.indexOf(old)
+            while (at >= 0) { n++; at = body.indexOf(old, at + old.length) }
+            when (n) {
+                0 -> throw IllegalArgumentException("old_text not found")
+                1 -> { f.writeText(body.replace(old, input.s("new_text") ?: "")); "Edited ${input.s("path")}" }
+                else -> throw IllegalArgumentException("old_text appears $n times; include more context")
+            }
+        }
+        "file_delete" -> withContext(Dispatchers.IO) {
+            val f = workspace.resolve(input.s("path")!!)
+            if (f == workspace.root.canonicalFile) throw IllegalArgumentException("Won't delete the workspace root")
+            if (f.deleteRecursively()) "Deleted ${input.s("path")}" else "Nothing to delete"
+        }
+        "memory_read" -> workspace.memory()
+        "memory_save" -> workspace.remember(input.s("note") ?: "", input.b("replace"))
+        "todo_write" -> {
+            @Suppress("UNCHECKED_CAST")
+            val items = (input["items"] as? List<Map<String, Any?>>).orEmpty()
+                .map { (it["status"]?.toString() ?: "pending") to (it["task"]?.toString() ?: "") }
+            workspace.setTodos(items)
+        }
         "phone_list_apps" -> apps.listApps(input.s("filter")).joinToString("\n") { "${it.label} — ${it.packageName}" }.ifEmpty { "No apps found" }
         "phone_open_app" -> withContext(Dispatchers.Main) { apps.launch(input.s("app")!!) }.also { delay(1500) }
         "phone_read_screen" -> service().dumpScreen()
@@ -197,7 +307,11 @@ class PhoneTools(
             - Mini OS: a small OS with its own file system, shell (pipes, redirects), a JavaScript engine and an app window.
               Build HTML/JS apps under /apps/NAME/index.html and launch them with `open /apps/NAME`.
             - Browser: open pages, read them, click, fill forms and run JavaScript.
-            - Dev tools: HTTP requests, device info and a sandbox shell.
+            - Dev tools: HTTP requests, device info and a sandbox shell. Web search and web fetch for current information.
+            - Your own workspace folder (file_* tools), long-term memory (memory_read / memory_save) and a task plan (todo_write).
+              For multi-step tasks, write a plan with todo_write first and update it as you go.
+            - Screenshots (phone_screenshot) when the accessibility tree isn't enough, notifications, clipboard, speech,
+              alarms/timers and hardware (flashlight, volume, vibration, battery, network).
             Work step by step, verify results, and keep replies short and clear, like a terminal assistant.
             Before anything irreversible or that sends messages, money, or personal data (payments, purchases, sending
             messages or emails, deleting user data, changing security settings), stop and ask the user to confirm in chat.

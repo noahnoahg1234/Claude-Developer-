@@ -7,7 +7,10 @@ import com.anthropic.errors.AnthropicServiceException
 import com.anthropic.errors.UnauthorizedException
 import com.anthropic.errors.RateLimitException
 import com.anthropic.models.beta.AnthropicBeta
+import com.anthropic.models.beta.messages.BetaBase64ImageSource
 import com.anthropic.models.beta.messages.BetaContentBlockParam
+import com.anthropic.models.beta.messages.BetaWebFetchTool20260318
+import com.anthropic.models.beta.messages.BetaWebSearchTool20260318
 import com.anthropic.models.beta.messages.BetaMessageParam
 import com.anthropic.models.beta.messages.BetaOutputConfig
 import com.anthropic.models.beta.messages.BetaStopReason
@@ -27,9 +30,12 @@ data class ToolSpec(
     val sensitive: Boolean = false,
 )
 
-/** Runs a tool call. Returns the text result; throw to report an error to Claude. */
+/** What a tool hands back: text, plus an optional JPEG (e.g. a screenshot) that Claude can see. */
+data class ToolOutput(val text: String, val jpegBase64: String? = null)
+
+/** Runs a tool call. Throw to report an error to Claude. */
 fun interface ToolExecutor {
-    suspend fun execute(name: String, input: Map<String, Any?>): String
+    suspend fun execute(name: String, input: Map<String, Any?>): ToolOutput
 }
 
 /** Callbacks that let the UI show what the agent is doing. */
@@ -61,7 +67,9 @@ class ClaudeAgent(
     var model: String = DEFAULT_MODEL,
     var effort: Effort = Effort.HIGH,
     var askBeforeSensitive: Boolean = true,
-    var maxIterations: Int = 40,
+    var maxIterations: Int = 60,
+    /** Anthropic-hosted web search and web fetch tools. */
+    var webTools: Boolean = true,
 ) {
     private val client: AnthropicClient = AnthropicOkHttpClient.builder()
         .apiKey(connectCode.trim())
@@ -80,7 +88,11 @@ class ClaudeAgent(
     suspend fun send(userText: String, systemPrompt: String, listener: AgentListener) =
         withContext(Dispatchers.IO) {
             cancelled = false
+            val start = history.size
             history += BetaMessageParam.ofUser(userText)
+            // tool_use ids from the last assistant message that still need a tool_result.
+            var pending: List<String> = emptyList()
+            try {
 
             var iterations = 0
             while (!cancelled && iterations++ < maxIterations) {
@@ -92,6 +104,10 @@ class ClaudeAgent(
                     .outputConfig(BetaOutputConfig.builder().effort(effort.api).build())
                     .messages(history)
                 apiTools.forEach { builder.addTool(it) }
+                if (webTools) {
+                    builder.addTool(BetaWebSearchTool20260318.builder().maxUses(5L).build())
+                    builder.addTool(BetaWebFetchTool20260318.builder().maxUses(5L).build())
+                }
                 if (model in FALLBACK_MODELS) {
                     // Server-side refusal fallback: if a safety classifier declines,
                     // the API retries on a suitable model instead of stopping.
@@ -105,39 +121,46 @@ class ClaudeAgent(
                 } catch (e: UnauthorizedException) {
                     listener.onStatus("")
                     listener.onAssistantText("⚠ Connect code rejected. Check it in Settings.")
-                    history.removeLastOrNull()
+                    dropIfOnlyPrompt(start)
                     return@withContext
                 } catch (e: RateLimitException) {
                     listener.onStatus("")
                     listener.onAssistantText("⚠ Rate limited. Wait a moment and try again.")
-                    history.removeLastOrNull()
+                    dropIfOnlyPrompt(start)
                     return@withContext
                 } catch (e: AnthropicServiceException) {
                     listener.onStatus("")
                     listener.onAssistantText("⚠ API error ${e.statusCode()}: ${e.message}")
-                    history.removeLastOrNull()
+                    dropIfOnlyPrompt(start)
                     return@withContext
                 } catch (e: Exception) {
                     listener.onStatus("")
                     listener.onAssistantText("⚠ Network error: ${e.message}")
-                    history.removeLastOrNull()
+                    dropIfOnlyPrompt(start)
                     return@withContext
                 }
 
                 // Keep the full assistant message (thinking blocks included) in history.
                 history += response.toParam()
+                val toolUses = response.content().mapNotNull { it.toolUse().orElse(null) }
+                pending = toolUses.map { it.id() }
+
+                response.content().forEach { block ->
+                    block.text().ifPresent { if (it.text().isNotBlank()) listener.onAssistantText(it.text()) }
+                    block.serverToolUse().ifPresent { st ->
+                        @Suppress("UNCHECKED_CAST")
+                        val inp = runCatching { st._input().convert(Map::class.java) as Map<String, Any?> }.getOrDefault(emptyMap())
+                        listener.onToolCall(runCatching { st.name().asString() }.getOrDefault("server_tool"), inp)
+                    }
+                }
 
                 val stop = response.stopReason().orElse(null)
                 if (stop == BetaStopReason.REFUSAL) {
                     listener.onAssistantText("Claude declined this request.")
                     break
                 }
-
-                response.content().forEach { block ->
-                    block.text().ifPresent { if (it.text().isNotBlank()) listener.onAssistantText(it.text()) }
-                }
-
-                val toolUses = response.content().mapNotNull { it.toolUse().orElse(null) }
+                // A long server-tool turn can pause; send the history back to let it continue.
+                if (stop == BetaStopReason.PAUSE_TURN) continue
                 if (toolUses.isEmpty()) break
 
                 val results = mutableListOf<BetaContentBlockParam>()
@@ -150,37 +173,58 @@ class ClaudeAgent(
 
                     val spec = toolsByName[use.name()]
                     var isError = false
-                    val output = if (spec == null) {
-                        isError = true; "Unknown tool: ${use.name()}"
+                    val output: ToolOutput = if (spec == null) {
+                        isError = true; ToolOutput("Unknown tool: ${use.name()}")
                     } else if (cancelled) {
-                        isError = true; "Cancelled by user."
+                        isError = true; ToolOutput("Cancelled by user.")
                     } else if (spec.sensitive && askBeforeSensitive && !listener.requestApproval(use.name(), input)) {
-                        isError = true; "The user denied this action."
+                        isError = true; ToolOutput("The user denied this action.")
                     } else {
                         listener.onStatus("Running ${use.name()}…")
                         try {
                             executor.execute(use.name(), input)
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
                         } catch (e: Exception) {
-                            isError = true; "Error: ${e.message ?: e.javaClass.simpleName}"
+                            isError = true; ToolOutput("Error: ${e.message ?: e.javaClass.simpleName}")
                         }
                     }
-                    val clipped = if (output.length > MAX_RESULT_CHARS)
-                        output.take(MAX_RESULT_CHARS) + "\n…[truncated ${output.length - MAX_RESULT_CHARS} chars]"
-                    else output
-                    listener.onToolResult(use.name(), clipped, isError)
-                    results += BetaContentBlockParam.ofToolResult(
-                        BetaToolResultBlockParam.builder()
-                            .toolUseId(use.id())
-                            .content(clipped)
-                            .isError(isError)
-                            .build()
-                    )
+                    val text = output.text
+                    val clipped = if (text.length > MAX_RESULT_CHARS)
+                        text.take(MAX_RESULT_CHARS) + "\n…[truncated ${text.length - MAX_RESULT_CHARS} chars]"
+                    else text
+                    listener.onToolResult(use.name(), clipped + if (output.jpegBase64 != null) "\n[image attached]" else "", isError)
+                    results += toolResult(use.id(), clipped, isError, output.jpegBase64)
                 }
                 // All tool results go back in one user message.
                 history += BetaMessageParam.ofUserOfContentBlockParams(results)
+                pending = emptyList()
             }
-            listener.onStatus("")
+            } finally {
+                // If we were stopped mid-turn, answer the open tool calls so the
+                // conversation stays valid for the next message.
+                if (pending.isNotEmpty()) {
+                    history += BetaMessageParam.ofUserOfContentBlockParams(
+                        pending.map { toolResult(it, "Interrupted by the user.", true, null) })
+                }
+                listener.onStatus("")
+            }
         }
+
+    private fun dropIfOnlyPrompt(start: Int) {
+        if (history.size == start + 1) history.removeAt(start)
+    }
+
+    private fun toolResult(id: String, text: String, isError: Boolean, jpeg: String?): BetaContentBlockParam {
+        val b = BetaToolResultBlockParam.builder().toolUseId(id).isError(isError)
+        if (jpeg == null) b.content(text.ifEmpty { "(no output)" })
+        else b.contentOfBlocks(listOf(
+            BetaToolResultBlockParam.Content.Block.ofText(text.ifEmpty { "Screenshot:" }),
+            BetaToolResultBlockParam.Content.Block.ofImage(
+                BetaBase64ImageSource.builder().mediaType(BetaBase64ImageSource.MediaType.IMAGE_JPEG).data(jpeg).build()),
+        ))
+        return BetaContentBlockParam.ofToolResult(b.build())
+    }
 
     private fun ToolSpec.toBetaTool(): BetaTool {
         val props = BetaTool.InputSchema.Properties.builder()

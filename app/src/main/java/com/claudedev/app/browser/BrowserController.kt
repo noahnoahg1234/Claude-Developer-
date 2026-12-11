@@ -23,7 +23,7 @@ internal fun decodeJsResult(raw: String?): String {
     return runCatching { JSONArray("[$raw]").get(0).toString() }.getOrDefault(raw)
 }
 
-internal suspend fun WebView.eval(code: String): String = withContext(Dispatchers.Main) {
+internal suspend fun WebView.evalOnMain(code: String): String = withContext(Dispatchers.Main) {
     val d = CompletableDeferred<String>()
     evaluateJavascript(code) { d.complete(decodeJsResult(it)) }
     withTimeoutOrNull(20_000) { d.await() } ?: "JS timed out"
@@ -80,6 +80,9 @@ class BrowserController(private val appContext: Context) {
         }
     }
 
+    /** WebViews may only be created and used on the main thread, so touch [webView] only in here. */
+    private suspend fun js(code: String): String = withContext(Dispatchers.Main) { webView.evalOnMain(code) }
+
     /** Detaches the shared WebView from a previous screen before re-embedding it. */
     fun detach() { (webView.parent as? ViewGroup)?.removeView(webView) }
 
@@ -101,19 +104,19 @@ class BrowserController(private val appContext: Context) {
     }
 
     suspend fun readText(maxChars: Int = 20_000): String {
-        val text = webView.eval("document.body ? document.body.innerText : ''")
+        val text = js("document.body ? document.body.innerText : ''")
         return "URL: ${pageUrl.value}\nTitle: ${pageTitle.value}\n\n" + text.take(maxChars)
     }
 
-    suspend fun links(): String = webView.eval(
+    suspend fun links(): String = js(
         "Array.from(document.querySelectorAll('a[href]')).slice(0,150).map((a,i)=>i+': '+(a.innerText||'').trim().slice(0,80)+' -> '+a.href).join('\\n')"
     )
 
-    suspend fun runJs(code: String): String = webView.eval(code)
+    suspend fun runJs(code: String): String = js(code)
 
     suspend fun click(selectorOrText: String): String {
         val q = JSONObject.quote(selectorOrText)
-        val r = webView.eval("""(function(){var s=$q;var el=null;try{el=document.querySelector(s)}catch(e){}
+        val r = js("""(function(){var s=$q;var el=null;try{el=document.querySelector(s)}catch(e){}
             if(!el){el=Array.from(document.querySelectorAll('a,button,input[type=submit],[role=button]')).find(e=>(e.innerText||e.value||'').trim().toLowerCase().includes(s.toLowerCase()))}
             if(!el)return 'not found';el.scrollIntoView();el.click();return 'clicked '+el.tagName;})()""")
         kotlinx.coroutines.delay(1200)
@@ -121,7 +124,7 @@ class BrowserController(private val appContext: Context) {
     }
 
     suspend fun type(selector: String, text: String, submit: Boolean): String {
-        val r = webView.eval("""(function(){var el=document.querySelector(${JSONObject.quote(selector)});
+        val r = js("""(function(){var el=document.querySelector(${JSONObject.quote(selector)});
             if(!el)return 'not found';el.focus();el.value=${JSONObject.quote(text)};
             el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));
             ${if (submit) "if(el.form){el.form.requestSubmit?el.form.requestSubmit():el.form.submit()}" else ""}
@@ -169,6 +172,6 @@ class JsEngine(appContext: Context) {
             var __r;try{__r=(0,eval)(${JSONObject.quote(code)})}catch(e){__o.push('Error: '+e)}
             console.log=__l;if(__r!==undefined)__o.push(typeof __r==='object'?JSON.stringify(__r):String(__r));
             return __o.join('\n');})()"""
-        return withContext(Dispatchers.Main) { webView.eval(wrapped) }
+        return withContext(Dispatchers.Main) { webView.evalOnMain(wrapped) }
     }
 }

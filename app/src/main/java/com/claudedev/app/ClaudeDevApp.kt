@@ -8,6 +8,8 @@ import com.claudedev.app.browser.JsEngine
 import com.claudedev.app.data.Settings
 import com.claudedev.app.minios.MiniOs
 import com.claudedev.app.phone.AppControl
+import com.claudedev.app.phone.Hardware
+import com.claudedev.app.phone.Workspace
 import com.claudedev.app.vm.VmManager
 import java.io.File
 
@@ -26,6 +28,8 @@ class ClaudeDevApp : Application() {
     /** App currently shown in the Mini OS window (null = terminal only). */
     val openApp = mutableStateOf<OpenApp?>(null)
     var onClearTerminal: () -> Unit = {}
+    /** Slash commands to run when the chat opens (debug builds only, used for screenshots/tests). */
+    val startupCommands = mutableListOf<String>()
 
     override fun onCreate() {
         super.onCreate()
@@ -41,7 +45,7 @@ class ClaudeDevApp : Application() {
             override fun openApp(file: File, title: String) { openApp.value = OpenApp(file, title) }
             override fun clearScreen() = onClearTerminal()
         }
-        tools = PhoneTools(this, appControl, vms, miniOs, browser)
+        tools = PhoneTools(this, appControl, vms, miniOs, browser, Hardware(this), Workspace(this))
     }
 
     companion object {

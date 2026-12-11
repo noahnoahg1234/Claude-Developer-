@@ -31,6 +31,13 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
+    }
+    lint {
+        abortOnError = false
+        textReport = true
+        textOutput = file("build/reports/lint.txt")
+        disable += setOf("QueryAllPackagesPermission")
     }
     packaging {
         resources {
