@@ -298,9 +298,17 @@ class McpServer(
             return (1..32).map { chars[rnd.nextInt(chars.length)] }.joinToString("")
         }
 
-        /** The command that adds this server to Claude Code. */
+        /** The command that adds this server to Claude Code, for every folder (user scope). */
         fun addCommand(host: String, port: Int, token: String) =
-            "claude mcp add --transport http claude-dev http://$host:$port/mcp --header \"Authorization: Bearer $token\""
+            "claude mcp add --scope user --transport http claude-dev http://$host:$port/mcp --header \"Authorization: Bearer $token\""
+
+        /**
+         * One line to paste into Termux on the phone: installs Node.js and Claude Code (skipped if
+         * already there), replaces any old Claude Dev entry, then starts Claude Code so you can log in.
+         */
+        fun termuxSetup(port: Int, token: String) =
+            "pkg update -y && pkg install -y nodejs && (command -v claude >/dev/null || npm install -g @anthropic-ai/claude-code) && " +
+                "(claude mcp remove --scope user claude-dev >/dev/null 2>&1; true) && ${addCommand("127.0.0.1", port, token)} && claude"
 
         fun toJson(v: Any?): Any = when (v) {
             null -> JSONObject.NULL

@@ -57,10 +57,11 @@ In **Ask mode** (the default), Claude asks before each action that changes somet
 There are two ways, and you can use both:
 
 - **Claude Code (no API key).** Claude Dev runs an MCP server, and Claude Code connects to it. Claude Code logs in with your Claude account (it shows a link, you sign in and paste its code back), so there's no API key or billing setup; it needs a Claude plan that includes Claude Code. Claude Code then gets every Claude Dev tool: phone apps, projects and files, Browser, VMs, Mini OS, OS Creator and the Emulator.
-  1. In Claude Dev, open **Settings › Claude Code connection** and turn it on. It keeps running in the background, with a notification.
-  2. Install [Termux](https://f-droid.org/packages/com.termux/) and, in it, Claude Code: `pkg install nodejs && npm install -g @anthropic-ai/claude-code`.
-  3. Copy the **Add Claude Dev to Claude Code** command from Settings and run it in Termux. It looks like `claude mcp add --transport http claude-dev http://127.0.0.1:8765/mcp --header "Authorization: Bearer <connection code>"`.
-  4. Run `claude`, log in, and ask away.
+  Everything is set up on the phone:
+  1. In Claude Dev, tap **Connect Claude Code** (or open **Settings › Claude Code connection** and turn it on). It keeps running in the background, with a notification.
+  2. Install [Termux](https://f-droid.org/packages/com.termux/), a free terminal app.
+  3. Tap **Copy setup command**, open Termux, long-press, tap **Paste** and press Enter. That one command installs Node.js and Claude Code, adds Claude Dev to it (`claude mcp add --scope user --transport http claude-dev http://127.0.0.1:8765/mcp --header "Authorization: Bearer <connection code>"`) and starts Claude Code.
+  4. Claude Code shows a link to log in: sign in with your Claude account and paste the code back into Termux. Then ask away. Next time, open Termux and type `claude`.
 
   Claude Code doesn't officially support Android. If it won't install in Termux, turn on **Allow Claude Code on my computer (Wi-Fi)** and run the command Settings shows on your computer instead. Every request needs the connection code, and Claude Code asks before each action unless you allow it. `/mcp` in the chat shows the status and command.
 - **API key (in-app chat).** Paste a Claude API key from the Claude Console (`sk-ant-…`) to chat with Claude inside the app. It's billed by usage and stored only in the app's private storage. The default model is `claude-opus-5-5`; change it in Settings or with `/model`.

@@ -12,8 +12,8 @@ android {
         applicationId = "com.claudedev.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.7.0"
+        versionCode = 9
+        versionName = "1.7.1"
     }
 
     // A fixed debug key, so each downloaded build installs over the last one.

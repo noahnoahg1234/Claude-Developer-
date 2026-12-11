@@ -71,6 +71,7 @@ fun ClaudeCodeSetup() {
     var showToken by remember { mutableStateOf(false) }
     var port by remember { mutableStateOf(s.mcpPort.toString()) }
     var showLog by remember { mutableStateOf(false) }
+    var showSteps by remember { mutableStateOf(false) }
     val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     Text("Use Claude Code with your Claude account: it logs in with its own code, so no API key or billing setup. " +
@@ -95,18 +96,29 @@ fun ClaudeCodeSetup() {
     error?.let { Text(it, color = C.Red, fontSize = 13.sp) }
 
     Spacer(Modifier.height(8.dp))
-    Text("Set up Claude Code in Termux (one time)", fontWeight = FontWeight.SemiBold)
-    Text("1. Install Termux from F-Droid (the Play Store version is out of date).", fontSize = 13.sp)
-    TextButton(onClick = { openTermux(ctx) }) { Text("Open Termux") }
-    Text("2. In Termux, install Claude Code:", fontSize = 13.sp)
-    CommandBox("Install Node.js and Claude Code", "pkg update -y && pkg install -y nodejs && npm install -g @anthropic-ai/claude-code")
-    Text("3. Connect it to Claude Dev:", fontSize = 13.sp)
-    CommandBox("Add Claude Dev to Claude Code", McpServer.addCommand("127.0.0.1", s.mcpPort, token))
-    Text("4. Start Claude Code and log in with your Claude account. It shows a link; sign in there and paste the code it gives you back into Termux.", fontSize = 13.sp)
-    CommandBox("Start Claude Code", "claude")
-    Text("Then just ask, e.g. \"use claude-dev to make a todo app in my projects and test it\". Claude Code asks before each Claude Dev action unless you allow it.",
+    Text("Set up on this phone (one time)", fontWeight = FontWeight.SemiBold)
+    val termux = remember(running) { ctx.packageManager.getLaunchIntentForPackage("com.termux") != null }
+    Text("1. Install Termux, a free terminal app, from F-Droid (the Play Store version is out of date).", fontSize = 13.sp)
+    TextButton(onClick = { openTermux(ctx) }) { Text(if (termux) "✓ Termux is installed — open it" else "Get Termux") }
+    Text("2. Tap Copy, open Termux, then long-press in Termux, tap Paste and press Enter. " +
+        "It installs Claude Code, connects it to Claude Dev and starts it. It takes a few minutes; answer Y if it asks.", fontSize = 13.sp)
+    Row {
+        Button(onClick = { copy(ctx, McpServer.termuxSetup(s.mcpPort, token), "setup command") }) { Text("Copy setup command") }
+        Spacer(Modifier.width(8.dp))
+        OutlinedButton(onClick = { openTermux(ctx) }) { Text("Open Termux") }
+    }
+    Text("3. Claude Code shows a link to log in. Tap it, sign in with your Claude account, copy the code it gives you, and paste it back into Termux.",
+        fontSize = 13.sp)
+    Text("4. Ask, e.g. \"use claude-dev to make a todo app in my projects and test it\". Next time just open Termux and type claude.", fontSize = 13.sp)
+    Text("Keep this switch on while you use Claude Code. Claude Code asks before each Claude Dev action unless you allow it.",
         color = C.Muted, fontSize = 12.sp)
-    Text("Claude Code doesn't officially support Android, so if it won't install in Termux, run it on your computer and connect over Wi-Fi (below).",
+    TextButton(onClick = { showSteps = !showSteps }) { Text(if (showSteps) "Hide separate commands" else "Show separate commands") }
+    if (showSteps) {
+        CommandBox("Install Claude Code", "pkg update -y && pkg install -y nodejs && npm install -g @anthropic-ai/claude-code")
+        CommandBox("Add Claude Dev to Claude Code", McpServer.addCommand("127.0.0.1", s.mcpPort, token))
+        CommandBox("Start Claude Code", "claude")
+    }
+    Text("Claude Code doesn't officially support Android. If it won't install in Termux, run it on a computer and connect over Wi-Fi (below).",
         color = C.Muted, fontSize = 12.sp)
 
     Spacer(Modifier.height(10.dp))
@@ -120,9 +132,9 @@ fun ClaudeCodeSetup() {
     }
     TextButton(onClick = {
         token = McpServer.newToken(); s.mcpToken = token; mcp.restart()
-        Toast.makeText(ctx, "New code. Run the add command again in Claude Code (remove the old one first).", Toast.LENGTH_LONG).show()
+        Toast.makeText(ctx, "New code. Copy the setup command and run it in Termux again.", Toast.LENGTH_LONG).show()
     }) { Text("Make a new code", color = C.Red) }
-    CommandBox("Remove the old connection from Claude Code", "claude mcp remove claude-dev")
+    CommandBox("Remove the old connection from Claude Code", "claude mcp remove --scope user claude-dev")
 
     Spacer(Modifier.height(10.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
