@@ -2,6 +2,16 @@
 
 **A developer app for Android, powered by Claude.** Connect Claude with your connect code and let it build, run and test projects, browse the web, and use the apps on your phone.
 
+## Download
+
+**[⬇ Download ClaudeDev.apk](https://github.com/noahnoahg1234/Claude-Developer-/releases/latest/download/ClaudeDev.apk)** (latest version, Android 8.0 or newer)
+
+1. Open the link on your phone.
+2. Open the downloaded file. If Android asks, allow installs from your browser.
+3. Open Claude Dev and enter your connect code.
+
+New versions install over old ones and keep your projects. Older versions are on the [Releases](https://github.com/noahnoahg1234/Claude-Developer-/releases) page.
+
 ## Features
 
 | Tab | What it does |
@@ -47,7 +57,7 @@ In **Ask mode** (the default), Claude asks before each action that changes somet
 The connect code is a Claude API key from the Claude Console (`sk-ant-…`). It is stored only in the app's private storage. The default model is `claude-opus-5-5`; you can change it in Settings or with `/model`.
 
 ## Build
-- **GitHub Actions:** every push builds a debug APK. Download it from the run's **Artifacts** (`ClaudeDev-debug-apk`).
+- **GitHub Actions:** every push builds the APK and tests it on an emulator. If both pass, it's published on [Releases](https://github.com/noahnoahg1234/Claude-Developer-/releases) as `ClaudeDev.apk`. Each run's **Artifacts** also has it (`ClaudeDev-debug-apk`).
 - **Locally:** install Android Studio or the Android SDK (API 35, JDK 17), then run `./gradlew assembleDebug`.
 
 Requires Android 8.0 (API 26) or newer.

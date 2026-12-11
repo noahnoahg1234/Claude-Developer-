@@ -16,6 +16,17 @@ android {
         versionName = "1.6.0"
     }
 
+    // A fixed debug key, so each downloaded build installs over the last one.
+    // It is a public debug key, not a secret.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
