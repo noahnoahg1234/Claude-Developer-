@@ -129,6 +129,14 @@ adb shell pidof $PKG >/dev/null || mcp_ok=0
 if [ $mcp_ok = 1 ]; then echo "MCP CHECK: PASS"; else echo "MCP CHECK: FAIL"; fi
 start "--ei tab 7"; shot 8c-settings-connected 4
 
+# Computer installer (the Roblox-Studio-style way): make the folder, then check what a computer would copy over USB.
+start "--ei tab 0 --es run '/mcp installer'"; shot 8d-installer-chat 15
+echo "===== INSTALLER FOLDER ====="
+adb shell ls -la "'/sdcard/Documents/Claude Dev Installer'" || true
+adb shell cat "'/sdcard/Documents/Claude Dev Installer/claude-dev.json'" | sed 's/"token": ".*"/"token": "(hidden)"/' || true
+if adb shell ls "'/sdcard/Documents/Claude Dev Installer/claude-dev-installer-windows-x64.exe'" >/dev/null 2>&1; then echo "INSTALLER CHECK: PASS"; else echo "INSTALLER CHECK: FAIL"; fi
+start "--ei tab 7"; adb shell input swipe 540 1800 540 500 300; adb shell input swipe 540 1800 540 500 300; shot 8e-settings-installer 3
+
 echo "===== CRASHES ====="
 adb logcat -b crash -d | head -150 || true
 adb logcat -d | grep -E -A 30 "FATAL EXCEPTION" | head -150 || true

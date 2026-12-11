@@ -34,6 +34,8 @@ class McpController(private val app: ClaudeDevApp, private val tools: PhoneTools
         instructions = { INTRO + tools.systemPrompt() },
         version = BuildConfig.VERSION_NAME,
     )
+    /** The Roblox-Studio-style installer folder for a computer. */
+    val installer = ComputerInstaller(app)
     val running = mutableStateOf(false)
     val client = mutableStateOf<String?>(null)
     val error = mutableStateOf<String?>(null)

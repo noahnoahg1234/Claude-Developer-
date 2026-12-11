@@ -238,6 +238,9 @@ class ChatViewModel : ViewModel() {
             "/mcp" -> when (arg.lowercase()) {
                 "on" -> { app.mcp.setEnabled(true); add(Kind.SYSTEM, "Turning the Claude Code connection on. Type /mcp for the setup command.") }
                 "off" -> { app.mcp.setEnabled(false); add(Kind.SYSTEM, "Claude Code connection off.") }
+                "installer" -> run { withContext(Dispatchers.IO) { app.mcp.installer.make() }.fold(
+                    { "Made ${it.path}: ${it.list()?.sorted()?.joinToString(", ")}\nCopy it to your computer (USB File transfer recommended) and run the installer." },
+                    { "Couldn't make the installer: ${it.message}" }) }
                 else -> add(Kind.SYSTEM, app.mcp.status())
             }
             "/stop" -> stop()
@@ -287,7 +290,7 @@ class ChatViewModel : ViewModel() {
               /check on|off  double-check changes for bugs
               /humanize on|off  code that reads as hand-written
               /connect       Claude Code connection, API key & settings
-              /mcp [on|off]  Claude Code connection status and setup command
+              /mcp [on|off|installer]  Claude Code connection; installer = folder for a computer
             Projects (Documents/Claude Projects)
               /projects   /project NAME (set active)   /files [PATH]
               /new NAME [web|javascript|shell|blank]   /run [NAME]

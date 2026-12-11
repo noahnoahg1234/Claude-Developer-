@@ -24,7 +24,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.claudedev.app.ClaudeDevApp
+import com.claudedev.app.mcp.ComputerInstaller
 import com.claudedev.app.mcp.McpServer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private fun copy(ctx: Context, text: String, what: String) {
     ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(what, text))
@@ -152,6 +156,34 @@ fun ClaudeCodeSetup() {
         if (ip == null) Text("This phone has no Wi-Fi address right now.", color = C.Red, fontSize = 13.sp)
         else CommandBox("Run on your computer (Claude Code installed and logged in)", McpServer.addCommand(ip, s.mcpPort, token))
     }
+    Spacer(Modifier.height(10.dp))
+    Text("Install on a computer (like Roblox Studio MCP)", fontWeight = FontWeight.SemiBold)
+    Text("Makes an installer folder on this phone. Copy it to your computer and run it: it adds Claude Dev to Claude Desktop " +
+        "and Claude Code there, the same way Roblox Studio's MCP installer does. Works on Windows, Mac and Linux, and turns on Wi-Fi access.",
+        color = C.Muted, fontSize = 13.sp)
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).background(C.Bg, RoundedCornerShape(6.dp)).padding(10.dp)) {
+        Text("📁 File transfer recommended", fontWeight = FontWeight.Bold, color = C.Orange)
+        Text("Plug the phone into the computer with a USB cable, swipe down, tap the USB notification and choose File transfer. " +
+            "On the computer, open the phone › Internal storage › Documents › ${ComputerInstaller.FOLDER}, copy the whole folder onto the computer, " +
+            "then run the installer from the copy (on Windows, double-click the .exe). Don't drop files at the top level of the phone: open Internal storage first.",
+            fontSize = 13.sp)
+    }
+    var making by remember { mutableStateOf(false) }
+    var made by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    Button(enabled = !making, onClick = {
+        making = true; made = null
+        if (Build.VERSION.SDK_INT >= 33) notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { mcp.installer.make() }
+            lan = s.mcpLan
+            made = r.fold({ "✓ Made ${it.path}\nCopy that folder to your computer and run the installer. Keep this connection and Wi-Fi access on." },
+                { "✗ ${it.message}" })
+            making = false
+        }
+    }) { Text(if (making) "Making installer…" else "Make installer") }
+    made?.let { Text(it, color = if (it.startsWith("✓")) C.Green else C.Red, fontSize = 13.sp) }
+
     Row(verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(port, { port = it.filter(Char::isDigit).take(5) }, Modifier.width(120.dp), singleLine = true,
             label = { Text("Port") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))

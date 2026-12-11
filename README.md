@@ -64,6 +64,11 @@ There are two ways, and you can use both:
   4. Claude Code shows a link to log in: sign in with your Claude account and paste the code back into Termux. Then ask away. Next time, run `proot-distro login debian -- bash -c '$HOME/.local/bin/claude'` in Termux.
 
   If Claude Code won't run on the phone, turn on **Allow Claude Code on my computer (Wi-Fi)** and run the command Settings shows on your computer instead. Every request needs the connection code, and Claude Code asks before each action unless you allow it. `/mcp` in the chat shows the status and command.
+- **Install on a computer (like Roblox Studio MCP).** In **Settings › Claude Code connection**, tap **Make installer**. Claude Dev writes a `Claude Dev Installer` folder to **Documents** on the phone with installer programs for Windows, Mac and Linux and a `claude-dev.json` holding the phone's Wi-Fi address and connection code. Copy the folder to your computer and run the installer: like the Roblox Studio MCP installer, it copies itself to the computer, adds Claude Dev to Claude Desktop (a `claude-dev` entry in `claude_desktop_config.json`, keeping your other servers and saving a `.backup`) and to Claude Code if it's installed, and checks that it can reach the phone. Restart Claude Desktop afterwards. `--uninstall` removes it.
+
+  > 📁 **File transfer recommended:** plug the phone into the computer with a USB cable, tap the USB notification and choose **File transfer**, then open the phone › **Internal storage › Documents › Claude Dev Installer** and copy the whole folder onto the computer. Run the installer from the copy. Don't drop files at the top level of the phone in File Explorer; open Internal storage first.
+
+  The phone and computer must be on the same Wi-Fi, with **Allow Claude Code on my computer (Wi-Fi)** on (Make installer turns it on). The installer's source is in [`installer/`](installer/).
 - **API key (in-app chat).** Paste a Claude API key from the Claude Console (`sk-ant-…`) to chat with Claude inside the app. It's billed by usage and stored only in the app's private storage. The default model is `claude-opus-5-5`; change it in Settings or with `/model`.
 
 ## Build
