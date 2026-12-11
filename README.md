@@ -6,7 +6,7 @@
 
 | Tab | What it does |
 |---|---|
-| **Claude** | Terminal-style chat with Claude and slash commands (`/help`, `/projects`, `/new`, `/run`, `/model`, `/effort`, `/mode`, `/vm`, `/os`, `/browse`, `/shell`, `/http`, `/apps`, `/screen`…). Claude runs a tool loop with 77 tools plus web search and web fetch, and **double-checks its work**: every code edit is syntax-checked automatically, and before Claude finishes a turn in which it changed files, it re-reads and tests its changes and fixes what it finds (Settings › Double-check for bugs, or `/check on|off`). Code changes Claude makes show up in the chat as coloured diffs. |
+| **Claude** | Terminal-style chat with Claude and slash commands (`/help`, `/projects`, `/new`, `/run`, `/model`, `/effort`, `/mode`, `/vm`, `/os`, `/browse`, `/shell`, `/http`, `/apps`, `/screen`…). Claude runs a tool loop with 80 tools plus web search and web fetch, and **double-checks its work**: every code edit is syntax-checked automatically, and before Claude finishes a turn in which it changed files, it re-reads and tests its changes and fixes what it finds (Settings › Double-check for bugs, or `/check on|off`). Code changes Claude makes show up in the chat as coloured diffs. |
 | **Projects** | Your projects, kept in **Documents/Claude Projects** on the phone. Create them from templates (web, JavaScript, shell, blank), run them, export them as .zip, or tap **Ask Claude**. |
 | **Files** | A file manager with a **code view and code editor** for Claude Projects and the Mini OS. The editor has syntax colours (JS/TS, Kotlin, Java, Python, shell, HTML, CSS, JSON, Markdown), line numbers, view and edit modes, undo/redo, find and replace, go to line, an outline, a syntax check, auto-indent, a row of code symbols above the keyboard, text size and line wrap, and **Versions**: every save and every change Claude makes keeps a copy you can compare (diff) and restore. It also shows images and runs .html/.js/.sh files. |
 | **Browser** | Tabbed web browser with a JS console. Claude can open pages (including your project pages), read them, click, fill forms and run JavaScript. |
@@ -19,6 +19,12 @@
 On first launch Claude Dev creates **Documents/Claude Projects** on your phone with a `welcome` project. Every project is a normal folder, so you can open it with any file manager or copy it to a computer over USB. Android 9 and older ask for storage permission first. On Android 11 and newer you can also allow **All files access** (Projects tab) so Claude can read files you copy into the folder with other apps. Exports go to `Claude Projects/Exports`.
 
 Claude's project tools: `project_list`, `project_create`, `project_open`, `project_run` (web pages open in the browser so Claude can test them), `project_export`, plus `file_read/write/edit/edit_lines/search/find/move/copy/delete`, `file_history/diff/restore` (undo any change), `code_outline`, `code_check` (syntax check), `file_download`, `file_unzip`, `browser_screenshot` (Claude sees the page it built), `dev_convert`, `show_user` (opens a screen, or a file at a line in the code editor) and `notify`.
+
+### Android Emulator
+
+**More › Emulator** is a virtual Android device for testing apps at real device sizes: Pixel 8, Pixel 8 Pro, Galaxy S24, a small phone, a foldable and a tablet, with rotation, font scale, offline mode, a status bar, back/home buttons, a launcher (your web projects, Mini OS apps and OS Creator systems) and a Logcat panel. Apps run in an Android WebView with an `Android` JavaScript interface, the way hybrid Android apps work: `Android.toast()`, `vibrate()`, `notify()`, `share()`, `getItem()/setItem()`, `getDeviceInfo()`, `log()`. Claude drives it with the `emulator` tool (open, tap, type, run JS, rotate, screenshots, logs), or use `/emu` in chat.
+
+It emulates devices for web and hybrid apps; it doesn't boot a full Android system image, because that needs hardware virtualization a phone app can't use. For real APKs, Claude has `apk_info` (package, version, SDKs, permissions) and `apk_install` (opens Android's installer; you confirm).
 
 ### Humanize coding
 

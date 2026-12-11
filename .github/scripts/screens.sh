@@ -96,6 +96,13 @@ start "--ei tab 3"; shot 6-browser 12
 start "--ei tab 6"; shot 7-devtools
 start "--ei tab 0 --es run '/humanize on;;/status'"; shot 2d-humanize 6
 start "--ei tab 7"; shot 8-settings 6
+# Android Emulator: open the welcome app on a Pixel 8, tap its button, then a tablet in landscape.
+start "--ei tab 0 --es run '/emu start pixel8;;/emu open welcome;;/emu tap Tap me;;/emu js Android.toast(\"Hello from Android\");;/emu logs'"
+shot 9a-emu-chat 10
+start "--ei tab 8"; shot 9b-emulator-phone 5
+start "--ei tab 0 --es run '/emu start tablet;;/emu rotate;;/emu home'"
+sleep 6
+start "--ei tab 8"; shot 9c-emulator-tablet 5
 
 echo "===== CRASHES ====="
 adb logcat -b crash -d | head -150 || true

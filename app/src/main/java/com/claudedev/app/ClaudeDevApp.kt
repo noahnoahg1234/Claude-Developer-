@@ -31,7 +31,8 @@ object Tabs {
     const val MINIOS = 5
     const val DEV = 6
     const val SETTINGS = 7
-    val names = listOf("chat", "projects", "files", "browser", "vms", "minios", "dev", "settings")
+    const val EMULATOR = 8
+    val names = listOf("chat", "projects", "files", "browser", "vms", "minios", "dev", "settings", "emulator")
     fun byName(n: String) = names.indexOf(n.lowercase().trim()).takeIf { it >= 0 } ?: CLAUDE
 }
 
@@ -44,6 +45,7 @@ class ClaudeDevApp : Application() {
     lateinit var js: JsEngine
     lateinit var projects: ProjectStore
     lateinit var tools: PhoneTools
+    lateinit var emulator: com.claudedev.app.emulator.AndroidEmulator
 
     /** The screen on show. */
     val tab = mutableIntStateOf(Tabs.CLAUDE)
@@ -78,6 +80,7 @@ class ClaudeDevApp : Application() {
             override fun openApp(file: File, title: String) { openApp.value = OpenApp(file, title) }
             override fun clearScreen() = onClearTerminal()
         }
+        emulator = com.claudedev.app.emulator.AndroidEmulator(this, projects, miniOs)
         tools = PhoneTools(this, appControl, vms, miniOs, browser, Hardware(this), Workspace(this, projects))
     }
 

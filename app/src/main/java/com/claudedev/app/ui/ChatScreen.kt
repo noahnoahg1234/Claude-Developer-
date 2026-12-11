@@ -185,6 +185,19 @@ class ChatViewModel : ViewModel() {
                     app.tools.execute("app_config", mapOf<String, Any?>("project" to project) + changes).text
                 }
             }
+            "/emu" -> run {
+                // /emu devices|apps|status|start DEVICE|open APP|tap TEXT|type TEXT|js CODE|back|home|rotate|logs
+                val act = arg.substringBefore(' ').ifEmpty { "status" }
+                val rest = arg.substringAfter(' ', "").trim()
+                val input = mutableMapOf<String, Any?>("action" to act)
+                when (act) {
+                    "start" -> if (rest.isNotEmpty()) input["device"] = rest
+                    "open" -> input["target"] = rest
+                    "tap", "type" -> input["text"] = rest
+                    "js" -> input["code"] = rest
+                }
+                app.tools.execute("emulator", input).text
+            }
             "/humanize" -> when (arg) {
                 "on" -> { s.humanize = true; add(Kind.SYSTEM, "Humanize coding on: Claude writes code in a natural, hand-written style that matches your project.") }
                 "off" -> { s.humanize = false; add(Kind.SYSTEM, "Humanize coding off.") }
@@ -274,6 +287,7 @@ class ChatViewModel : ViewModel() {
               /vm list|create|start|stop|delete|snapshot|exec
               /os CMD   /js CODE   /shell CMD   /http METHOD URL
               /osc list|boot NAME|shutdown|info   (OS Creator)
+              /emu devices|start DEVICE|open APP|tap TEXT|rotate|back|home|logs
               /browse URL   /read   /device   /logcat
         """.trimIndent()
     }

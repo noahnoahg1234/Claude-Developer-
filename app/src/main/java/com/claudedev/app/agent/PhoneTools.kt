@@ -116,6 +116,20 @@ class PhoneTools(
         ToolSpec("os_export", "Copy an OS into Claude Projects as a web project (NAME-os/index.html plus its apps) so it can be run in any browser, and zip it to Claude Projects/Exports.",
             mapOf("name" to str("OS name")), listOf("name")),
 
+        // --- Android Emulator ---
+        ToolSpec("emulator", "Android Emulator: a virtual Android device for testing apps at real device sizes (Pixel 8, Pixel 8 Pro, Galaxy S24, small phone, foldable, tablet), with rotation, font scale, offline mode, a status bar, navigation buttons and a launcher. Apps run in an Android WebView with an Android JavaScript interface like real hybrid apps: Android.toast(msg), Android.vibrate(ms), Android.notify(title, text), Android.share(text), Android.getItem/setItem/removeItem(key[, value]), Android.getDeviceInfo() (JSON), Android.log(msg), Android.isEmulator(). Actions: devices, start (device, landscape, font_scale, offline), status, apps, open (target: a project, minios:NAME, os:NAME, a Claude Projects .html path or a URL), tap (x/y in CSS px, selector or text), type (text, selector, submit), js (code), back, home, rotate, screenshot (see the whole device screen), logs (console + Android bridge calls). It's a device emulator for web/hybrid apps; it does not run APKs (use apk_info / apk_install for real APKs on the phone).",
+            mapOf("action" to enumOf("What to do", "devices", "start", "status", "apps", "open", "tap", "type", "js", "back", "home", "rotate", "screenshot", "logs"),
+                "device" to enumOf("Device profile for start", *com.claudedev.app.emulator.AndroidEmulator.DEVICES.map { it.id }.toTypedArray()),
+                "landscape" to bool("Landscape orientation (start)"), "font_scale" to mapOf("type" to "number", "description" to "Font scale 0.5-2 (start)"),
+                "offline" to bool("Turn the network off (start)"), "target" to str("App to open"),
+                "x" to int("X in CSS px from the app's top-left"), "y" to int("Y in CSS px"), "selector" to str("CSS selector"),
+                "text" to str("Visible text to tap, or text to type"), "submit" to bool("Press Enter / submit after typing"),
+                "code" to str("JavaScript to run in the app")), listOf("action")),
+        ToolSpec("apk_info", "Read a real Android APK file in Claude Projects: app name, package, version, min/target SDK, activities, permissions, and whether it's installed on this phone.",
+            mapOf("path" to str("Path to the .apk in Claude Projects")), listOf("path")),
+        ToolSpec("apk_install", "Install a real APK from Claude Projects on this phone. Android shows its own install screen and the user confirms; the first time, the user must allow Claude Dev to install apps.",
+            mapOf("path" to str("Path to the .apk in Claude Projects")), listOf("path"), sensitive = true),
+
         // --- Browser ---
         ToolSpec("browser_open", "Open a URL (or search terms) in the Claude Dev browser and wait for it to load.",
             mapOf("url" to str("URL or search query")), listOf("url")),
@@ -212,8 +226,8 @@ class PhoneTools(
                 "required" to listOf("task", "status")))), listOf("items")),
 
         // --- Showing things to the user ---
-        ToolSpec("show_user", "Switch Claude Dev to a screen so the user can see your work: chat, projects, files, browser, vms, minios, dev or settings. With 'path', opens that file or folder in the code editor (and jumps to 'line').",
-            mapOf("screen" to enumOf("Screen", "chat", "projects", "files", "browser", "vms", "minios", "dev", "settings"),
+        ToolSpec("show_user", "Switch Claude Dev to a screen so the user can see your work: chat, projects, files, browser, vms, minios, dev, settings or emulator. With 'path', opens that file or folder in the code editor (and jumps to 'line').",
+            mapOf("screen" to enumOf("Screen", "chat", "projects", "files", "browser", "vms", "minios", "dev", "settings", "emulator"),
                 "path" to str("Optional file or folder in Claude Projects to open"), "line" to int("Line to show in the file")), listOf("screen")),
         ToolSpec("notify", "Post a phone notification, e.g. when a long task is done.",
             mapOf("title" to str("Title"), "text" to str("Text")), listOf("title")),
@@ -249,6 +263,7 @@ class PhoneTools(
             ToolOutput("Browser page: ${browser.pageTitle.value} — ${browser.pageUrl.value}", jpeg)
         }
         "os_test" -> osTest(input)
+        "emulator" -> emulatorTool(input)
         else -> ToolOutput(text(name, input)).also { if (name in CHANGES) noteChange(name, input) }
     }
 
@@ -665,6 +680,11 @@ class PhoneTools(
             "Exported $n to Claude Projects/${dest.name} (open index.html, or project_run ${dest.name})" +
                 (zip?.let { "\nZip: ${it.path}" } ?: "")
         }
+        "apk_info" -> withContext(Dispatchers.IO) { com.claudedev.app.emulator.ApkTools.info(context, workspace.resolve(input.s("path")!!)) }
+        "apk_install" -> {
+            val f = withContext(Dispatchers.IO) { workspace.resolve(input.s("path")!!) }
+            withContext(Dispatchers.Main) { com.claudedev.app.emulator.ApkTools.install(context, f) }
+        }
         "minios" -> os.run(input.s("command")!!).ifEmpty { "(no output)" }
         "minios_write_file" -> withContext(Dispatchers.IO) {
             val f = os.resolve(input.s("path")!!); f.parentFile?.mkdirs(); f.writeText(input.s("content") ?: "")
@@ -692,6 +712,42 @@ class PhoneTools(
             DevUtils.http(input.s("method") ?: "GET", input.s("url")!!, headers, input.s("body"))
         }
         else -> throw IllegalArgumentException("Unknown tool $name")
+    }
+
+    private val emu get() = (context as ClaudeDevApp).emulator
+
+    private suspend fun emulatorTool(input: Map<String, Any?>): ToolOutput {
+        val e = emu
+        // Show the emulator while Claude drives it, so the user can watch (and screenshots render).
+        suspend fun show() = withContext(Dispatchers.Main) { (context as ClaudeDevApp).tab.intValue = Tabs.EMULATOR }
+        return when (input.s("action")) {
+            "devices" -> ToolOutput(com.claudedev.app.emulator.AndroidEmulator.DEVICES.joinToString("\n") {
+                "${it.id}: ${it.name} — ${it.widthDp}x${it.heightDp} dp @${it.density}x, Android ${it.android} (API ${it.sdk})${if (it.tablet) ", tablet" else ""}"
+            })
+            "start" -> {
+                show()
+                ToolOutput(e.start(input.s("device"), input["landscape"]?.let { it == true || it.toString() == "true" },
+                    (input["font_scale"] as? Number)?.toFloat() ?: input.s("font_scale")?.toFloatOrNull(),
+                    input["offline"]?.let { it == true || it.toString() == "true" }))
+            }
+            "status" -> ToolOutput(e.status())
+            "apps" -> ToolOutput(withContext(Dispatchers.IO) { e.apps() }.joinToString("\n") { "${it.icon} ${it.id} — ${it.title} (${it.source})" }
+                .ifEmpty { "No apps. Web projects, Mini OS apps and OS Creator systems appear here." })
+            "open" -> { show(); delay(300); ToolOutput(e.open(input.s("target") ?: throw IllegalArgumentException("target is required"))) }
+            "tap" -> ToolOutput(e.tap(input.i("x"), input.i("y"), input.s("selector"), input.s("text")))
+            "type" -> ToolOutput(e.type(input.s("text") ?: "", input.s("selector"), input.b("submit")))
+            "js" -> ToolOutput(e.js(input.s("code") ?: throw IllegalArgumentException("code is required")))
+            "back" -> ToolOutput(e.back())
+            "home" -> ToolOutput(e.home())
+            "rotate" -> ToolOutput(e.rotate())
+            "logs" -> ToolOutput(withContext(Dispatchers.Main) { e.logs.takeLast(60) }.joinToString("\n").ifEmpty { "(no logs)" })
+            "screenshot" -> {
+                show(); delay(500)
+                val shot = e.screenshot() ?: throw IllegalStateException("Couldn't capture the emulator screen; try again in a moment.")
+                ToolOutput(e.status() + " Coordinates for tap are CSS px inside the app area (below the ${com.claudedev.app.emulator.AndroidEmulator.STATUS_DP}dp status bar).", shot)
+            }
+            else -> throw IllegalArgumentException("Unknown emulator action ${input.s("action")}")
+        }
     }
 
     /** Checks an OS, loads its desktop in the browser and returns errors plus a screenshot. */
@@ -853,6 +909,9 @@ class PhoneTools(
               prompt, motd and boot script, os_add_app adds HTML apps, os_add_command adds JS or shell commands, os_boot
               runs it and os_test checks it and shows you a screenshot. Give each OS a clear identity and working apps.
             - Browser: open pages, read them, click, fill forms and run JavaScript.
+            - Android Emulator (emulator tool): test apps on virtual Android devices (phones, foldable, tablet; rotation,
+              font scale, offline) with an Android JavaScript bridge, take screenshots and read logcat. Check web apps
+              on more than one device size. apk_info / apk_install handle real APK files on this phone.
             - Dev tools: HTTP requests, device info and a sandbox shell. Web search and web fetch for current information.
             - Long-term memory (memory_read / memory_save) and a task plan (todo_write). Notifications (notify).
               For multi-step tasks, write a plan with todo_write first and update it as you go.

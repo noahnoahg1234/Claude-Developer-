@@ -31,6 +31,7 @@ private val DESTS = listOf(
     Dest("Mini OS", Icons.Default.Terminal),
     Dest("Dev Tools", Icons.Default.Build),
     Dest("Settings", Icons.Default.Settings),
+    Dest("Emulator", Icons.Default.PhoneAndroid),
 )
 private const val IN_BAR = 4
 
@@ -42,7 +43,7 @@ class MainActivity : ComponentActivity() {
         runCatching { app.projects.setup() }
     }
 
-    /** Extras: "tab" (0-7) opens a screen; in debug builds "run" holds chat messages
+    /** Extras: "tab" (0-8) opens a screen; in debug builds "run" holds chat messages
      *  or slash commands separated by ";;" (never honored in release builds). */
     private fun handle(intent: Intent?) {
         intent ?: return
@@ -131,6 +132,7 @@ class MainActivity : ComponentActivity() {
                                     Tabs.VMS -> VmScreen()
                                     Tabs.MINIOS -> MiniOsScreen()
                                     Tabs.DEV -> DevToolsScreen()
+                                    Tabs.EMULATOR -> EmulatorScreen()
                                     else -> SettingsScreen(onDisconnected = { connected = false })
                                 }
                             }
