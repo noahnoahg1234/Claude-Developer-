@@ -127,6 +127,17 @@ rpc '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"minios","ar
 rpc '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"emulator","arguments":{"action":"screenshot"}}}' | python3 -c 'import sys,json; r=json.load(sys.stdin)["result"]; print("emulator screenshot:", [c["type"] for c in r["content"]], r["isError"])' || true
 adb shell pidof $PKG >/dev/null || mcp_ok=0
 if [ $mcp_ok = 1 ]; then echo "MCP CHECK: PASS"; else echo "MCP CHECK: FAIL"; fi
+# Build and test a real app through MCP, the way Claude Code would.
+start "--ei tab 0"; sleep 3
+echo "===== MCP APP TEST ====="
+python3 .github/scripts/mcp_app_test.py "$MCP" "ci-test-connection-code-0123456789" | tee mcp_app.log | grep -v '^/9j/' || true
+mkdir -p shots; python3 - <<'PY' || true
+import re, base64
+t = open("mcp_app.log").read()
+for name, data in re.findall(r"=====SHOT (\S+) \S+=====\n(\S+)\n", t):
+    open(f"shots/{name}.png", "wb").write(base64.b64decode(data))
+PY
+start "--ei tab 8"; shot 9d-emulator-mcp-app 4
 start "--ei tab 7"; shot 8c-settings-connected 4
 
 # Computer installer (the Roblox-Studio-style way): make the folder, then check what a computer would copy over USB.
