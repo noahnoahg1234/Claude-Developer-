@@ -44,7 +44,7 @@ class VmManager(context: Context) {
     init { load() }
 
     companion object {
-        private val VM_PATH = Regex("""(^|[\s=:'"(<>|;&])/(home|tmp|projects|bin|etc)(?=/|\s|$|['")|;&<>])""")
+        private val VM_PATH = Regex("""(^|[\s=:'"(<>|;&])/(home|tmp|projects|bin|etc)(?=/|\s|$|['")|;&<>:])""")
     }
 
     val images = listOf("toybox-shell", "dev-sandbox", "web-server", "blank")

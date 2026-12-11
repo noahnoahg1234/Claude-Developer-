@@ -309,6 +309,11 @@ function drawChart(cv) {
 // Test / automation hooks (used by Claude and tests).
 window.sheet = { set: setCell, setMany, get: r => values[r.toUpperCase()], show: r => display(values[r.toUpperCase()]), undo, redo, csv: toCSV, select, raw };
 
+// Size the page from the real window height; an embedded WebView can lay out
+// percentage heights before it knows its own size.
+function fit() { document.body.style.height = window.innerHeight + "px"; }
+addEventListener("resize", fit); fit(); setTimeout(fit, 300); setTimeout(fit, 1500);
+
 build();
 try { Object.assign(raw, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (e) { console.log("Could not load saved sheet"); }
 recalc(); render();
