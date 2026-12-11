@@ -141,7 +141,7 @@ class ClaudeAgent(
                     client.beta().messages().create(params)
                 } catch (e: UnauthorizedException) {
                     listener.onStatus("")
-                    listener.onAssistantText("⚠ Connect code rejected. Check it in Settings.")
+                    listener.onAssistantText("⚠ API key rejected. Check it in Settings.")
                     dropIfOnlyPrompt(start)
                     return@withContext
                 } catch (e: RateLimitException) {

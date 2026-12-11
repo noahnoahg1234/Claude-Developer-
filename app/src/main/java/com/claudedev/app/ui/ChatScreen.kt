@@ -56,7 +56,7 @@ class ChatViewModel : ViewModel() {
 
     private fun agent(): ClaudeAgent? {
         val s = app.settings
-        if (!s.isConnected) return null
+        if (!s.hasApiKey) return null
         if (agent == null || agentKey != s.connectCode) {
             agent = ClaudeAgent(s.connectCode, app.tools.specs, app.tools)
             agentKey = s.connectCode
@@ -82,7 +82,12 @@ class ChatViewModel : ViewModel() {
         add(Kind.USER, text)
         // Quick commands finish right away, so start the next queued message here.
         if (text.startsWith("/")) { command(text); drain(); return }
-        val a = agent() ?: run { add(Kind.ERROR, "Not connected. Add your Claude connect code in Settings (/connect)."); return }
+        val a = agent() ?: run {
+            add(Kind.ERROR, if (app.settings.mcpEnabled)
+                "Chatting here needs an API key. You're set up for Claude Code: talk to Claude in Claude Code and it uses these tools. Type /mcp for the connection details."
+            else "Not connected. Connect Claude Code or add an API key in Settings (/connect).")
+            return
+        }
         busy.value = true
         app.tools.beginTurn()
         job = viewModelScope.launch {
@@ -215,7 +220,7 @@ class ChatViewModel : ViewModel() {
                 else -> add(Kind.SYSTEM, "Mode: ${if (s.askBeforeActions) "ask" else "auto"}. Use /mode ask|auto")
             }
             "/tools" -> add(Kind.SYSTEM, app.tools.specs.joinToString("\n") { "• ${it.name}${if (it.sensitive) " *" else ""}" } + "\n(* asks first in ask mode)")
-            "/status" -> add(Kind.SYSTEM, "Connected: ${s.isConnected}\nModel: ${s.model}\nEffort: ${s.effort}\nMode: ${if (s.askBeforeActions) "ask" else "auto"}\nPhone control: ${if (PhoneControlService.isEnabled) "on" else "off"}\nVMs: ${app.vms.vms.value.size}\nDouble-check: ${if (s.doubleCheck) "on" else "off"}\nHumanize coding: ${if (s.humanize) "on" else "off"}\nTurns: ${agent?.turnCount ?: 0}")
+            "/status" -> add(Kind.SYSTEM, "API key: ${if (s.hasApiKey) "saved" else "none"}\nClaude Code connection: ${if (app.mcp.running.value) "on" else "off"}\nModel: ${s.model}\nEffort: ${s.effort}\nMode: ${if (s.askBeforeActions) "ask" else "auto"}\nPhone control: ${if (PhoneControlService.isEnabled) "on" else "off"}\nVMs: ${app.vms.vms.value.size}\nDouble-check: ${if (s.doubleCheck) "on" else "off"}\nHumanize coding: ${if (s.humanize) "on" else "off"}\nTurns: ${agent?.turnCount ?: 0}")
             "/apps" -> run { app.appControl.listApps(arg).joinToString("\n") { "${it.label} — ${it.packageName}" } }
             "/open" -> run { withContext(Dispatchers.Main) { app.appControl.launch(arg) } }
             "/screen" -> run { PhoneControlService.instance?.dumpScreen() ?: "Phone control is off (Settings > Accessibility > Claude Dev)." }
@@ -230,6 +235,11 @@ class ChatViewModel : ViewModel() {
             "/device" -> add(Kind.RESULT, DevUtils.deviceInfo(app))
             "/logcat" -> run { DevUtils.logcat(80) }
             "/connect", "/settings" -> openTab(Tabs.SETTINGS)
+            "/mcp" -> when (arg.lowercase()) {
+                "on" -> { app.mcp.setEnabled(true); add(Kind.SYSTEM, "Turning the Claude Code connection on. Type /mcp for the setup command.") }
+                "off" -> { app.mcp.setEnabled(false); add(Kind.SYSTEM, "Claude Code connection off.") }
+                else -> add(Kind.SYSTEM, app.mcp.status())
+            }
             "/stop" -> stop()
             else -> add(Kind.ERROR, "Unknown command ${parts[0]}. Type /help")
         }
@@ -276,7 +286,8 @@ class ChatViewModel : ViewModel() {
               /mode ask|auto (ask before phone actions)
               /check on|off  double-check changes for bugs
               /humanize on|off  code that reads as hand-written
-              /connect       connect code & settings
+              /connect       Claude Code connection, API key & settings
+              /mcp [on|off]  Claude Code connection status and setup command
             Projects (Documents/Claude Projects)
               /projects   /project NAME (set active)   /files [PATH]
               /new NAME [web|javascript|shell|blank]   /run [NAME]

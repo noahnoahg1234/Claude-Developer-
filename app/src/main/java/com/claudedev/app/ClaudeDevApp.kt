@@ -46,6 +46,8 @@ class ClaudeDevApp : Application() {
     lateinit var projects: ProjectStore
     lateinit var tools: PhoneTools
     lateinit var emulator: com.claudedev.app.emulator.AndroidEmulator
+    /** The Claude Code connection (MCP server). */
+    lateinit var mcp: com.claudedev.app.mcp.McpController
 
     /** The screen on show. */
     val tab = mutableIntStateOf(Tabs.CLAUDE)
@@ -82,6 +84,7 @@ class ClaudeDevApp : Application() {
         }
         emulator = com.claudedev.app.emulator.AndroidEmulator(this, projects, miniOs)
         tools = PhoneTools(this, appControl, vms, miniOs, browser, Hardware(this), Workspace(this, projects))
+        mcp = com.claudedev.app.mcp.McpController(this, tools)
     }
 
     companion object {

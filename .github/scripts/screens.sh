@@ -38,7 +38,7 @@ start; shot 1-connect 6
 adb shell am force-stop $PKG
 cat > prefs.xml <<'XML'
 <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
-<map><string name="connect_code">sk-ant-placeholder-for-screenshots-0000</string><boolean name="ask_before_actions" value="true" /></map>
+<map><string name="connect_code">sk-ant-placeholder-for-screenshots-0000</string><boolean name="ask_before_actions" value="true" /><string name="mcp_token">ci-test-connection-code-0123456789</string></map>
 XML
 adb push prefs.xml /data/local/tmp/prefs.xml >/dev/null
 adb shell "run-as $PKG mkdir -p shared_prefs && cat /data/local/tmp/prefs.xml | run-as $PKG sh -c 'cat > shared_prefs/claude_dev.xml'"
@@ -50,12 +50,12 @@ echo "===== CLAUDE PROJECTS FOLDER ====="
 adb shell ls -la "'/sdcard/Documents/Claude Projects'" "'/sdcard/Documents/Claude Projects/welcome'" || true
 
 # 4. One real message: with the placeholder code the API must answer 401, and the app must
-#    show "Connect code rejected". This proves the Claude SDK builds and sends requests on Android.
+#    show "API key rejected". This proves the Claude SDK builds and sends requests on Android.
 start "--ei tab 0 --es run 'Hello Claude'"
 shot 2b-chat-api 12
 dismiss_anr
 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
-if adb shell cat /sdcard/ui.xml | grep -q "Connect code rejected"; then echo "API CHECK: PASS (got 401 handled)"; else echo "API CHECK: FAIL"; adb shell cat /sdcard/ui.xml | grep -o 'text="[^"]*"' | tail -15; fi
+if adb shell cat /sdcard/ui.xml | grep -q "API key rejected"; then echo "API CHECK: PASS (got 401 handled)"; else echo "API CHECK: FAIL"; adb shell cat /sdcard/ui.xml | grep -o 'text="[^"]*"' | tail -15; fi
 
 start "--ei tab 0 --es run '/config welcome version=1.1 env=GREETING=hello args=--demo;;/run welcome'"
 shot 2c-app-config 8
@@ -103,6 +103,31 @@ start "--ei tab 8"; shot 9b-emulator-phone 5
 start "--ei tab 0 --es run '/emu start tablet;;/emu rotate;;/emu home'"
 sleep 6
 start "--ei tab 8"; shot 9c-emulator-tablet 5
+
+# Claude Code connection: turn on the MCP server, then talk to it from this machine the way Claude Code does.
+start "--ei tab 0 --es run '/mcp on'"; sleep 6
+start "--ei tab 7"; shot 8b-settings-claude-code 5
+adb forward tcp:18765 tcp:8765 >/dev/null
+MCP=http://127.0.0.1:18765/mcp
+TOK="Authorization: Bearer ci-test-connection-code-0123456789"
+rpc() { curl -s -m 60 -H "$TOK" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' "$MCP" -d "$1"; }
+mcp_ok=1
+echo "===== MCP ====="
+code=$(curl -s -o /dev/null -w '%{http_code}' -m 10 "$MCP" -d '{}'); echo "no code -> HTTP $code"; [ "$code" = 401 ] || mcp_ok=0
+init=$(rpc '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}')
+echo "$init" | python3 -c 'import sys,json; r=json.load(sys.stdin)["result"]; print("initialize:", r["serverInfo"], r["protocolVersion"], "instructions", len(r["instructions"]), "chars")' || mcp_ok=0
+rpc '{"jsonrpc":"2.0","method":"notifications/initialized"}' >/dev/null
+rpc '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | python3 -c 'import sys,json; t=json.load(sys.stdin)["result"]["tools"]; print("tools/list:", len(t), "tools, e.g.", [x["name"] for x in t[:6]]); assert len(t) > 50' || mcp_ok=0
+# Send Claude Dev to the background first: Claude Code runs in another app.
+adb shell input keyevent KEYCODE_HOME; sleep 3
+rpc '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"dev_convert","arguments":{"op":"sha256","text":"abc"}}}' | python3 -c 'import sys,json; r=json.load(sys.stdin)["result"]; t=r["content"][0]["text"]; print("dev_convert:", t[:80]); assert "ba7816bf" in t and not r["isError"]' || mcp_ok=0
+rpc '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"project_list","arguments":{}}}' | python3 -c 'import sys,json; r=json.load(sys.stdin)["result"]; t=r["content"][0]["text"]; print("project_list:", t[:200].replace("\n"," | ")); assert "welcome" in t' || mcp_ok=0
+rpc '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"file_write","arguments":{"path":"mcp-test/hello.js","content":"console.log(\"hi from Claude Code\")\n"}}}' | python3 -c 'import sys,json; r=json.load(sys.stdin)["result"]; print("file_write:", r["content"][0]["text"][:160].replace("\n"," | ")); assert not r["isError"]' || mcp_ok=0
+rpc '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"minios","arguments":{"command":"echo mcp-ok"}}}' | python3 -c 'import sys,json; r=json.load(sys.stdin)["result"]; print("minios:", r["content"][0]["text"][:120])' || true
+rpc '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"emulator","arguments":{"action":"screenshot"}}}' | python3 -c 'import sys,json; r=json.load(sys.stdin)["result"]; print("emulator screenshot:", [c["type"] for c in r["content"]], r["isError"])' || true
+adb shell pidof $PKG >/dev/null || mcp_ok=0
+if [ $mcp_ok = 1 ]; then echo "MCP CHECK: PASS"; else echo "MCP CHECK: FAIL"; fi
+start "--ei tab 7"; shot 8c-settings-connected 4
 
 echo "===== CRASHES ====="
 adb logcat -b crash -d | head -150 || true

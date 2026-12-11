@@ -70,6 +70,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         app.activity = WeakReference(this)
+        app.mcp.resume()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

@@ -82,7 +82,7 @@ jobs:
             echo
             echo "1. Open the link on your Android phone (Android 8.0 or newer)."
             echo "2. Open the downloaded file and allow installs from your browser if Android asks."
-            echo "3. Open Claude Dev and enter your connect code."
+            echo "3. Open Claude Dev and tap Connect Claude Code (no API key) or enter an API key."
             echo
             echo "Builds from the same version replace this file. Newer versions install over older ones and keep your projects."
             echo

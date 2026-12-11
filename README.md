@@ -1,6 +1,6 @@
 # Claude Dev
 
-**A developer app for Android, powered by Claude.** Connect Claude with your connect code and let it build, run and test projects, browse the web, and use the apps on your phone.
+**A developer app for Android, powered by Claude.** Connect Claude Code (with your Claude account, no API key) or an API key, and let Claude build, run and test projects, browse the web, and use the apps on your phone.
 
 ## Download
 
@@ -8,7 +8,7 @@
 
 1. Open the link on your phone.
 2. Open the downloaded file. If Android asks, allow installs from your browser.
-3. Open Claude Dev and enter your connect code.
+3. Open Claude Dev and tap **Connect Claude Code** (no API key) or enter an API key. See [Connecting Claude](#connecting-claude).
 
 New versions install over old ones and keep your projects. Older versions are on the [Releases](https://github.com/noahnoahg1234/Claude-Developer-/releases) page.
 
@@ -23,7 +23,7 @@ New versions install over old ones and keep your projects. Older versions are on
 | **More › VMs** | VM Manager: create isolated sandbox VMs from images (`dev-sandbox`, `web-server`, `toybox-shell`, `blank`). You get a console, start/stop, snapshots, restore and clone. |
 | **More › Mini OS** | A small OS with its own file system, a shell (pipes, `>`/`>>`, `&&`, env vars, history, ps/kill), a JavaScript engine, a package manager with starter apps (`pkg install calculator`, `pkg install sheets`) and an app window that runs your HTML/JS apps. The **OS Creator** builds whole operating systems that run on top of it: a desktop with draggable windows, a taskbar, start menu, notifications and a boot splash (or a phone-style launcher), a built-in terminal, custom apps and commands, themes, a shell prompt, a message of the day and a boot script. Switch between them with the **OS ▾** menu or `osctl boot NAME`. |
 | **More › Dev Tools** | HTTP client, JSON formatter, Base64, URL encoding, hashes, a regex tester, timestamps, a sandbox shell, device info and logcat. |
-| **More › Settings** | Your connect code, model and effort, the phone control switch, Ask/Auto mode and where the projects folder is. |
+| **More › Settings** | The Claude Code connection, your API key, model and effort, the phone control switch, Ask/Auto mode and where the projects folder is. |
 
 ### Claude Projects folder
 On first launch Claude Dev creates **Documents/Claude Projects** on your phone with a `welcome` project. Every project is a normal folder, so you can open it with any file manager or copy it to a computer over USB. Android 9 and older ask for storage permission first. On Android 11 and newer you can also allow **All files access** (Projects tab) so Claude can read files you copy into the folder with other apps. Exports go to `Claude Projects/Exports`.
@@ -53,8 +53,17 @@ Claude can use **any app** on your phone through an Android Accessibility Servic
 Turn it on in **Settings → Phone control → Open Accessibility settings → Claude Dev**.
 In **Ask mode** (the default), Claude asks before each action that changes something. Switch with `/mode auto` or `/mode ask`.
 
-### Connect code
-The connect code is a Claude API key from the Claude Console (`sk-ant-…`). It is stored only in the app's private storage. The default model is `claude-opus-5-5`; you can change it in Settings or with `/model`.
+### Connecting Claude
+There are two ways, and you can use both:
+
+- **Claude Code (no API key).** Claude Dev runs an MCP server, and Claude Code connects to it. Claude Code logs in with your Claude account (it shows a link, you sign in and paste its code back), so there's no API key or billing setup; it needs a Claude plan that includes Claude Code. Claude Code then gets every Claude Dev tool: phone apps, projects and files, Browser, VMs, Mini OS, OS Creator and the Emulator.
+  1. In Claude Dev, open **Settings › Claude Code connection** and turn it on. It keeps running in the background, with a notification.
+  2. Install [Termux](https://f-droid.org/packages/com.termux/) and, in it, Claude Code: `pkg install nodejs && npm install -g @anthropic-ai/claude-code`.
+  3. Copy the **Add Claude Dev to Claude Code** command from Settings and run it in Termux. It looks like `claude mcp add --transport http claude-dev http://127.0.0.1:8765/mcp --header "Authorization: Bearer <connection code>"`.
+  4. Run `claude`, log in, and ask away.
+
+  Claude Code doesn't officially support Android. If it won't install in Termux, turn on **Allow Claude Code on my computer (Wi-Fi)** and run the command Settings shows on your computer instead. Every request needs the connection code, and Claude Code asks before each action unless you allow it. `/mcp` in the chat shows the status and command.
+- **API key (in-app chat).** Paste a Claude API key from the Claude Console (`sk-ant-…`) to chat with Claude inside the app. It's billed by usage and stored only in the app's private storage. The default model is `claude-opus-5-5`; change it in Settings or with `/model`.
 
 ## Build
 - **GitHub Actions:** every push builds the APK and tests it on an emulator. If both pass, it's published on [Releases](https://github.com/noahnoahg1234/Claude-Developer-/releases) as `ClaudeDev.apk`. Each run's **Artifacts** also has it (`ClaudeDev-debug-apk`).
