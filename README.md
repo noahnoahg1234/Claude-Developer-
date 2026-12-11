@@ -6,7 +6,7 @@
 
 | Tab | What it does |
 |---|---|
-| **Claude** | Terminal-style chat with Claude and slash commands (`/help`, `/projects`, `/new`, `/run`, `/model`, `/effort`, `/mode`, `/vm`, `/os`, `/browse`, `/shell`, `/http`, `/apps`, `/screen`…). Claude runs a tool loop with 75 tools plus web search and web fetch, and **double-checks its work**: every code edit is syntax-checked automatically, and before Claude finishes a turn in which it changed files, it re-reads and tests its changes and fixes what it finds (Settings › Double-check for bugs, or `/check on|off`). Code changes Claude makes show up in the chat as coloured diffs. |
+| **Claude** | Terminal-style chat with Claude and slash commands (`/help`, `/projects`, `/new`, `/run`, `/model`, `/effort`, `/mode`, `/vm`, `/os`, `/browse`, `/shell`, `/http`, `/apps`, `/screen`…). Claude runs a tool loop with 77 tools plus web search and web fetch, and **double-checks its work**: every code edit is syntax-checked automatically, and before Claude finishes a turn in which it changed files, it re-reads and tests its changes and fixes what it finds (Settings › Double-check for bugs, or `/check on|off`). Code changes Claude makes show up in the chat as coloured diffs. |
 | **Projects** | Your projects, kept in **Documents/Claude Projects** on the phone. Create them from templates (web, JavaScript, shell, blank), run them, export them as .zip, or tap **Ask Claude**. |
 | **Files** | A file manager with a **code view and code editor** for Claude Projects and the Mini OS. The editor has syntax colours (JS/TS, Kotlin, Java, Python, shell, HTML, CSS, JSON, Markdown), line numbers, view and edit modes, undo/redo, find and replace, go to line, an outline, a syntax check, auto-indent, a row of code symbols above the keyboard, text size and line wrap, and **Versions**: every save and every change Claude makes keeps a copy you can compare (diff) and restore. It also shows images and runs .html/.js/.sh files. |
 | **Browser** | Tabbed web browser with a JS console. Claude can open pages (including your project pages), read them, click, fill forms and run JavaScript. |
@@ -19,6 +19,10 @@
 On first launch Claude Dev creates **Documents/Claude Projects** on your phone with a `welcome` project. Every project is a normal folder, so you can open it with any file manager or copy it to a computer over USB. Android 9 and older ask for storage permission first. On Android 11 and newer you can also allow **All files access** (Projects tab) so Claude can read files you copy into the folder with other apps. Exports go to `Claude Projects/Exports`.
 
 Claude's project tools: `project_list`, `project_create`, `project_open`, `project_run` (web pages open in the browser so Claude can test them), `project_export`, plus `file_read/write/edit/edit_lines/search/find/move/copy/delete`, `file_history/diff/restore` (undo any change), `code_outline`, `code_check` (syntax check), `file_download`, `file_unzip`, `browser_screenshot` (Claude sees the page it built), `dev_convert`, `show_user` (opens a screen, or a file at a line in the code editor) and `notify`.
+
+### App configs
+
+Every project can have an **app config** (`app.json`): name, version, icon, description, the entry file to run, the runner (auto, browser, js, shell), arguments, environment variables, free-form settings, a "check code before each run" switch, and a window size for when it's installed as an app. Edit it from **Projects › Config**, with `/config NAME key=value`, or let Claude use `app_config`. Running a project applies it: web pages read `window.APP_CONFIG` from the generated `app.config.js`, JavaScript gets `APP_CONFIG` and `args`, and shell scripts get the env vars plus `APP_NAME`, `APP_VERSION` and `APP_CONFIG`. `project_install` puts a web project into the Mini OS or onto an OS Creator desktop with its icon, name and window size.
 
 ### OS Creator
 

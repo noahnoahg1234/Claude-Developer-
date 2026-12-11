@@ -77,7 +77,12 @@ internal suspend fun runForUser(app: ClaudeDevApp, file: File): String? {
 
 private suspend fun runFile(app: ClaudeDevApp, f: File): String? = when (f.extension.lowercase()) {
     "html", "htm" -> {
-        app.openApp.value = OpenApp(f, f.parentFile?.name ?: f.name)
+        // Keep app.config.js in step with app.json, and title the window with the app's name.
+        val dir = app.projects.projectOf(f)
+        val cfg = dir?.let { d -> runCatching { com.claudedev.app.projects.AppConfig.load(d) }.getOrNull() }
+        if (dir != null && cfg != null && com.claudedev.app.projects.AppConfig.exists(dir))
+            runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.claudedev.app.projects.AppConfig.writeJs(dir, cfg) } }
+        app.openApp.value = OpenApp(f, cfg?.let { "${it.icon} ${it.name}" } ?: f.parentFile?.name ?: f.name)
         app.tab.intValue = Tabs.MINIOS
         null
     }

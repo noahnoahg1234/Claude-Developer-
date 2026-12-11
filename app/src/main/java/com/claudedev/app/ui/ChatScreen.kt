@@ -174,6 +174,16 @@ class ChatViewModel : ViewModel() {
                 else { s.model = arg; add(Kind.SYSTEM, "Model set to $arg") }
             "/effort" -> runCatching { Effort.valueOf(arg.uppercase()) }.onSuccess { s.effort = it; add(Kind.SYSTEM, "Effort: $it") }
                 .onFailure { add(Kind.SYSTEM, "Effort: ${s.effort}. Use /effort low|medium|high|xhigh|max") }
+            "/config" -> run {
+                // /config PROJECT [key=value ...]
+                val words = arg.split(Regex("\\s+")).filter { it.isNotEmpty() }
+                val project = words.firstOrNull() ?: app.projects.active.value ?: ""
+                if (project.isEmpty()) "usage: /config PROJECT [key=value ...]"
+                else {
+                    val changes = words.drop(1).filter { '=' in it }.associate { it.substringBefore('=') to it.substringAfter('=') as Any? }
+                    app.tools.execute("app_config", mapOf<String, Any?>("project" to project) + changes).text
+                }
+            }
             "/check" -> when (arg) {
                 "on" -> { s.doubleCheck = true; add(Kind.SYSTEM, "Double-check on: Claude reviews and tests its changes for bugs before finishing.") }
                 "off" -> { s.doubleCheck = false; add(Kind.SYSTEM, "Double-check off.") }
@@ -250,6 +260,7 @@ class ChatViewModel : ViewModel() {
             Projects (Documents/Claude Projects)
               /projects   /project NAME (set active)   /files [PATH]
               /new NAME [web|javascript|shell|blank]   /run [NAME]
+              /config NAME [key=value ...]   app config (app.json)
             Phone
               /apps [filter]  /open APP  /screen  /back  /home
             Dev

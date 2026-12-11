@@ -111,6 +111,28 @@ class OsBuilder(miniOsRoot: File, private val assets: AssetManager, private val 
         return "${if (at != null) "Updated" else "Added"} app $appId to $n (/os/$n/apps/$appId/index.html). Add more files to that folder if the app needs them."
     }
 
+    /**
+     * Installs a whole folder (e.g. a Claude Projects web app) as an app: copies its files to
+     * apps/ID, makes sure there's an index.html that opens [entry], and registers it.
+     */
+    fun installDir(name: String, id: String, title: String, icon: String, src: File, entry: String, width: Int = 0, height: Int = 0): String {
+        val n = safeName(name)
+        val appId = safeName(id).lowercase()
+        val d = File(osDir(n), "apps/$appId")
+        d.deleteRecursively(); d.mkdirs()
+        copyApp(src, d, entry)
+        val m = manifest(n)
+        val apps = m.optJSONArray("apps") ?: JSONArray()
+        val e = JSONObject().put("id", appId).put("title", title.ifBlank { appId }).put("icon", icon.ifBlank { "📦" }.take(8))
+        if (width > 0) e.put("width", width)
+        if (height > 0) e.put("height", height)
+        val at = (0 until apps.length()).firstOrNull { apps.getJSONObject(it).optString("id") == appId }
+        if (at != null) apps.put(at, e) else apps.put(e)
+        m.put("apps", apps)
+        write(n, m)
+        return "Installed ${src.name} as app $appId in $n (${d.walkTopDown().count { it.isFile }} files)."
+    }
+
     fun addCommand(name: String, cmd: String, lang: String, help: String?, code: String): String {
         val n = safeName(name)
         require(Regex("[A-Za-z][A-Za-z0-9_-]{0,31}").matches(cmd)) { "Command names use letters, numbers, - and _ and start with a letter." }
@@ -265,6 +287,18 @@ class OsBuilder(miniOsRoot: File, private val assets: AssetManager, private val 
     }
 
     companion object {
+        /** Copies an app folder (skipping hidden files) and adds an index.html that opens [entry] if needed. */
+        fun copyApp(src: File, dest: File, entry: String) {
+            src.walkTopDown().onEnter { it == src || !it.name.startsWith(".") }.filter { it.isFile && !it.name.startsWith(".") }.forEach { f ->
+                val t = File(dest, f.relativeTo(src).path)
+                t.parentFile?.mkdirs(); f.copyTo(t, overwrite = true)
+            }
+            if (entry != "index.html" || !File(dest, "index.html").isFile) {
+                val href = entry.split('/').joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
+                File(dest, "index.html").writeText("<!DOCTYPE html><meta http-equiv=\"refresh\" content=\"0; url=$href\"><a href=\"$href\">Open</a>\n")
+            }
+        }
+
         const val MANIFEST = "os.json"
         val THEME_KEYS = listOf("background", "surface", "text", "accent", "font", "wallpaper")
         private val STARTER = linkedMapOf(

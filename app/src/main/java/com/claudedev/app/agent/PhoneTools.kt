@@ -10,6 +10,7 @@ import com.claudedev.app.phone.AppControl
 import com.claudedev.app.phone.Hardware
 import com.claudedev.app.phone.Workspace
 import com.claudedev.app.phone.PhoneControlService
+import com.claudedev.app.projects.AppConfig
 import com.claudedev.app.projects.CodeTools
 import com.claudedev.app.vm.VmManager
 import kotlinx.coroutines.Dispatchers
@@ -155,6 +156,17 @@ class PhoneTools(
             mapOf("name" to str("Project name")), listOf("name")),
         ToolSpec("project_run", "Run a project or one of its files and return the output. Web pages (.html) open in the Claude Dev browser and return console logs, so you can test them further with browser_read, browser_click and browser_js. .js runs in the JavaScript engine; .sh runs in the phone shell inside the project folder.",
             mapOf("name" to str("Project name"), "file" to str("Optional file inside the project; default index.html, main.js or main.sh")), listOf("name")),
+        ToolSpec("app_config", "Show or change a project's app config (app.json): name, version, icon, description, entry (file to run), runner (auto, browser, js, shell), args, env vars, settings (any JSON object the app reads), check_before_run, and window width/height for when it's installed as an OS app. Pass only project to see it. Web pages read it as window.APP_CONFIG from app.config.js; JavaScript gets APP_CONFIG and args; shell scripts get the env vars plus APP_NAME, APP_VERSION and APP_CONFIG. project_run uses it.",
+            mapOf("project" to str("Project name"), "name" to str("App name"), "version" to str("Version"), "icon" to str("Emoji icon"),
+                "description" to str("Description"), "entry" to str("File to run, relative to the project"),
+                "runner" to enumOf("How to run the entry", "auto", "browser", "js", "shell"), "args" to str("Arguments, e.g. '--fast \"two words\"'"),
+                "env" to mapOf("type" to "object", "description" to "Env vars to set; a null value removes one"),
+                "settings" to mapOf("type" to "object", "description" to "Settings to merge in; a null value removes one"),
+                "check_before_run" to bool("Syntax-check the entry before each run"),
+                "width" to int("Window width when installed as an app"), "height" to int("Window height when installed as an app")), listOf("project")),
+        ToolSpec("project_install", "Install a web project as an app: into the stock Mini OS (/apps/ID, open it with 'open /apps/ID'), or into an OS made with the OS Creator (it appears on that OS's desktop with the icon, title and window size from app.json).",
+            mapOf("project" to str("Project name"), "target" to str("'minios' for the stock Mini OS, or an OS Creator OS name"),
+                "id" to str("App id, default from the project name")), listOf("project", "target")),
         ToolSpec("project_export", "Zip a project to Claude Projects/Exports/NAME.zip so the user can share it.",
             mapOf("name" to str("Project name")), listOf("name")),
 
@@ -478,9 +490,40 @@ class PhoneTools(
         }
         "project_run" -> {
             val p = projects.find(input.s("name")!!) ?: throw IllegalArgumentException("No project named ${input.s("name")}")
-            val f = input.s("file")?.let { projects.resolve("${p.name}/$it") } ?: projects.entryPoint(p.dir)
-                ?: throw IllegalArgumentException("Nothing to run: add index.html, main.js or main.sh, or pass 'file'.")
+            val f = input.s("file")?.takeIf { it.isNotBlank() }?.let { projects.resolve("${p.name}/$it").also { f -> require(f.isFile) { "No such file: ${p.name}/$it" } } }
+                ?: projects.entryPoint(p.dir)
+                ?: throw IllegalArgumentException("Nothing to run: add index.html, main.js or main.sh, set an entry with app_config, or pass 'file'.")
             runFile(f)
+        }
+        "app_config" -> withContext(Dispatchers.IO) {
+            val p = projects.find(input.s("project")!!) ?: throw IllegalArgumentException("No project named ${input.s("project")}. Use project_list.")
+            val changes = input.filterKeys { it in AppConfig.FIELDS }
+            if (changes.isEmpty()) AppConfig.describe(p.dir, AppConfig.load(p.dir))
+            else {
+                history.backup(java.io.File(p.dir, AppConfig.FILE))
+                val c = AppConfig.update(AppConfig.load(p.dir), changes)
+                AppConfig.save(p.dir, c)
+                projects.changed()
+                "Saved ${p.name}/app.json and app.config.js.\n" + AppConfig.describe(p.dir, c)
+            }
+        }
+        "project_install" -> withContext(Dispatchers.IO) {
+            val p = projects.find(input.s("project")!!) ?: throw IllegalArgumentException("No project named ${input.s("project")}")
+            val c = AppConfig.load(p.dir)
+            val entry = AppConfig.entry(p.dir, c) ?: throw IllegalArgumentException("${p.name} has nothing to run")
+            require(entry.extension.lowercase() in setOf("html", "htm")) { "Only web projects (an .html entry) can be installed as apps; ${entry.name} isn't one." }
+            AppConfig.writeJs(p.dir, c)
+            val rel = entry.relativeTo(p.dir).path
+            val id = com.claudedev.app.minios.OsBuilder.safeName(
+                (input.s("id")?.takeIf { it.isNotBlank() } ?: p.name).lowercase().replace(Regex("[^a-z0-9_-]"), "-").trim('-').ifEmpty { "app" })
+            val target = input.s("target")!!.trim()
+            if (target.equals("minios", true) || target.equals("stock", true)) {
+                val dest = os.resolve("/apps/$id")
+                dest.deleteRecursively(); dest.mkdirs()
+                com.claudedev.app.minios.OsBuilder.copyApp(p.dir, dest, rel)
+                "Installed ${p.name} in the Mini OS at /apps/$id. Open it with: minios 'open /apps/$id'"
+            } else os.builder.installDir(target, id, c.name, c.icon, p.dir, rel, c.width, c.height) +
+                " Boot it with os_boot or check it with os_test(open_app=$id)."
         }
         "project_export" -> withContext(Dispatchers.IO) {
             val z = projects.export(input.s("name")!!)
@@ -688,18 +731,37 @@ class PhoneTools(
     }
 
     /** Runs one file: .html in the browser, .js in the JS engine, .sh in the phone shell. */
-    suspend fun runFile(f: File): String = when (f.extension.lowercase()) {
-        "html", "htm" -> {
-            val before = browser.consoleTotal
-            val r = browser.open("file://" + f.absolutePath)
-            delay(800)
-            val logs = withContext(Dispatchers.Main) { browser.console.takeLast((browser.consoleTotal - before).coerceIn(0, browser.console.size)) }
-            "$r\nConsole:\n${logs.joinToString("\n").ifEmpty { "(no messages)" }}\n" +
-                "The page is open in the Claude Dev browser. Test it with browser_read / browser_click / browser_js; use show_user(screen=browser) to let the user see it."
+    suspend fun runFile(f: File): String {
+        val dir = withContext(Dispatchers.IO) { projects.projectOf(f) }
+        val cfg = dir?.let { d -> withContext(Dispatchers.IO) { runCatching { AppConfig.load(d) } } }
+        val note = StringBuilder()
+        cfg?.exceptionOrNull()?.let { note.append("⚠ ${it.message} (running with defaults)\n") }
+        val c = cfg?.getOrNull() ?: AppConfig(dir?.name ?: f.parentFile?.name ?: "app")
+        if (dir != null && AppConfig.exists(dir) && cfg?.isSuccess == true) withContext(Dispatchers.IO) { AppConfig.writeJs(dir, c) }
+        if (c.checkBeforeRun && f.length() < 1_000_000) {
+            val r = checkCode(f.name, withContext(Dispatchers.IO) { f.readText() })
+            if (!r.startsWith("OK") && !r.startsWith("Can't") && !r.startsWith("Uses ES")) note.append("⚠ Check before run: $r\n")
         }
-        "js", "mjs" -> os.evalJs(withContext(Dispatchers.IO) { f.readText() }).ifEmpty { "(no output)" }
-        "sh" -> DevUtils.shell(context, "sh '${f.name.replace("'", "'\\''")}'", dir = f.parentFile)
-        else -> throw IllegalArgumentException("Can't run .${f.extension} files. Runnable: .html, .js, .sh")
+        return note.toString() + when (AppConfig.runnerFor(f, c)) {
+            "browser" -> runPage(f)
+            "js" -> os.evalJs("var APP_CONFIG = ${c.forApp()}; var args = APP_CONFIG.args;\n" + withContext(Dispatchers.IO) { f.readText() }).ifEmpty { "(no output)" }
+            "shell" -> {
+                val env = c.env + mapOf("APP_NAME" to c.name, "APP_VERSION" to c.version) +
+                    (dir?.let { mapOf("APP_CONFIG" to File(it, AppConfig.FILE).path) } ?: emptyMap())
+                val q = { a: String -> "'" + a.replace("'", "'\\''") + "'" }
+                DevUtils.shell(context, "sh ${q(f.name)} ${c.argList().joinToString(" ") { q(it) }}".trim(), dir = f.parentFile, env = env)
+            }
+            else -> throw IllegalArgumentException("Can't run .${f.extension} files. Runnable: .html, .js, .sh (or set a runner in app_config)")
+        }
+    }
+
+    private suspend fun runPage(f: File): String {
+        val before = browser.consoleTotal
+        val r = browser.open("file://" + f.absolutePath)
+        delay(800)
+        val logs = withContext(Dispatchers.Main) { browser.console.takeLast((browser.consoleTotal - before).coerceIn(0, browser.console.size)) }
+        return "$r\nConsole:\n${logs.joinToString("\n").ifEmpty { "(no messages)" }}\n" +
+            "The page is open in the Claude Dev browser. Test it with browser_read / browser_click / browser_js; use show_user(screen=browser) to let the user see it."
     }
 
     private fun search(query: String, path: String): String {
@@ -723,7 +785,7 @@ class PhoneTools(
 
     companion object {
         /** Tools that change files; the agent double-checks them before finishing. */
-        val CHANGES = setOf("file_write", "file_edit", "file_edit_lines", "file_restore", "file_move", "file_copy", "file_download", "file_unzip",
+        val CHANGES = setOf("app_config", "project_install", "file_write", "file_edit", "file_edit_lines", "file_restore", "file_move", "file_copy", "file_download", "file_unzip",
             "minios_write_file", "vm_write_file", "os_create", "os_configure", "os_add_app", "os_add_command", "os_remove")
         private val BINARY = setOf("png", "jpg", "jpeg", "gif", "webp", "zip", "apk", "pdf", "mp3", "mp4", "ttf", "woff", "woff2", "so", "jar")
 
@@ -749,7 +811,10 @@ class PhoneTools(
             - Projects: the user's projects live in the Claude Projects folder on the phone. Use project_list,
               project_create, project_open and project_run, and the file_* tools to read and change files
               (paths are relative to Claude Projects, like my-app/index.html). Build real projects there, run
-              them to check they work, and use show_user to show the result.
+              them to check they work, and use show_user to show the result. Each project can have an app config
+              (app_config: name, icon, version, entry, runner, args, env vars, settings) that project_run uses; web
+              apps read it as window.APP_CONFIG via <script src="app.config.js">. project_install puts a web project
+              into the Mini OS or onto an OS Creator desktop.
             - Code tools: code_outline to find your way around a file, file_read with line ranges, file_edit or
               file_edit_lines to change code, code_check after edits, file_diff/file_history/file_restore to review
               or undo changes (a version is saved before every change), browser_screenshot to see a web page.

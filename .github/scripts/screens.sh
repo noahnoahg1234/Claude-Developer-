@@ -57,6 +57,8 @@ dismiss_anr
 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
 if adb shell cat /sdcard/ui.xml | grep -q "Connect code rejected"; then echo "API CHECK: PASS (got 401 handled)"; else echo "API CHECK: FAIL"; adb shell cat /sdcard/ui.xml | grep -o 'text="[^"]*"' | tail -15; fi
 
+start "--ei tab 0 --es run '/config welcome version=1.1 env=GREETING=hello args=--demo;;/run welcome'"
+shot 2c-app-config 8
 start "--ei tab 1"; shot 3a-projects 5
 start "--ei tab 2 --es file welcome"; shot 3b-files 4
 start "--ei tab 2 --es file welcome/app.js"; shot 3c-code-view 4

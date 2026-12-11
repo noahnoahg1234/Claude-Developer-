@@ -113,12 +113,13 @@ object DevUtils {
     }
 
     /** Runs a command in the app's own sandbox shell. */
-    suspend fun shell(context: Context, command: String, timeoutSec: Long = 60, dir: File? = null): String = withContext(Dispatchers.IO) {
+    suspend fun shell(context: Context, command: String, timeoutSec: Long = 60, dir: File? = null,
+                      env: Map<String, String> = emptyMap()): String = withContext(Dispatchers.IO) {
         val home = File(context.filesDir, "shell").apply { mkdirs() }
         val p = try {
             ProcessBuilder("/system/bin/sh", "-c", command)
                 .directory(dir ?: home).redirectErrorStream(true)
-                .apply { environment()["HOME"] = home.path }
+                .apply { environment()["HOME"] = home.path; environment().putAll(env) }
                 .start()
         } catch (e: Exception) { return@withContext "Could not start the shell: ${e.message}" }
         val out = StringBuilder()

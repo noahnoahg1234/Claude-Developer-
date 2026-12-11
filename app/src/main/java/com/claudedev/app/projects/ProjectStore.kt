@@ -136,6 +136,7 @@ class ProjectStore(private val context: Context) {
                 "# Runs in the phone's shell (toybox). Run it from Projects or ask Claude.\necho \"Hello from $clean\"\ndate\nls -la\n")
             else -> File(dir, "notes.md").writeText("# $clean\n\n$description\n")
         }
+        runCatching { AppConfig.save(dir, AppConfig(clean, description = description.replace('\n', ' '), icon = ICONS[kind] ?: "📦")) }
         changed()
         return load(dir)
     }
@@ -144,7 +145,7 @@ class ProjectStore(private val context: Context) {
         val dir = File(root, safeName(name))
         require(dir.isDirectory) { "No project named $name" }
         dir.deleteRecursively()
-        if (active.value == name) setActive(null)
+        if (active.value == dir.name) setActive(null)
         changed()
     }
 
@@ -179,14 +180,26 @@ class ProjectStore(private val context: Context) {
 
     fun relative(f: File): String = f.canonicalFile.relativeTo(root.canonicalFile).path
 
-    /** The file to run for a project: index.html, main.js or main.sh. */
-    fun entryPoint(dir: File): File? = listOf("index.html", "main.js", "main.sh").map { File(dir, it) }.firstOrNull { it.exists() }
+    /** The file to run for a project: app.json's entry, or index.html, main.js or main.sh. */
+    fun entryPoint(dir: File): File? = AppConfig.entry(dir, config(dir))
+
+    /** The project's app config (defaults if app.json is missing or broken). */
+    fun config(dir: File): AppConfig = runCatching { AppConfig.load(dir) }.getOrElse { AppConfig(dir.name) }
+
+    /** The project folder a file belongs to (the top folder under Claude Projects), or null. */
+    fun projectOf(f: File): File? {
+        val base = root.canonicalFile
+        var c: File? = f.canonicalFile
+        while (c != null && c.parentFile != null && c.parentFile!!.canonicalFile != base) c = c.parentFile
+        return c?.takeIf { it.parentFile?.canonicalFile == base && it.isDirectory && !it.name.startsWith(".") && it.name != EXPORTS }
+    }
 
     companion object {
         const val FOLDER = "Claude Projects"
         const val META = ".project"
         const val EXPORTS = "Exports"
         val TEMPLATES = listOf("web", "javascript", "shell", "blank")
+        private val ICONS = mapOf("web" to "🌐", "javascript" to "📜", "shell" to "🐚", "blank" to "📁")
 
         fun safeName(name: String): String {
             val n = name.trim().replace(Regex("[^A-Za-z0-9._ -]"), "-").trim('.', ' ')
@@ -210,6 +223,7 @@ class ProjectStore(private val context: Context) {
                 <button id="btn">Tap me</button>
                 <p id="out"></p>
               </main>
+              <script src="app.config.js"></script>
               <script src="app.js"></script>
             </body>
             </html>

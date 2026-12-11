@@ -83,7 +83,7 @@ var builtins = {
   terminal: {title: "Terminal", icon: "⌨️", make: makeTerminal},
   about: {title: "About", icon: "ℹ️", make: makeAbout}
 };
-var apps = (D.apps || []).map(function(a){ return {id: a.id, title: a.title || a.id, icon: a.icon || "📦"}; });
+var apps = (D.apps || []).map(function(a){ return {id: a.id, title: a.title || a.id, icon: a.icon || "📦", width: a.width || 0, height: a.height || 0}; });
 Object.keys(builtins).forEach(function(id){
   if (!apps.some(function(a){ return a.id === id; })) apps.push({id: id, title: builtins[id].title, icon: builtins[id].icon, builtin: true});
 });
@@ -139,8 +139,9 @@ function open(id){
   tb.appendChild(title); if (!phone) tb.appendChild(mn); tb.appendChild(x);
   e.appendChild(tb); e.appendChild(body);
   var W = innerWidth, H = innerHeight - 48, n = wins.length % 6;
-  e.style.width = Math.min(W - 20, 420) + "px"; e.style.height = Math.min(H - 20, 460) + "px";
-  e.style.left = Math.max(4, Math.min(W - Math.min(W - 20, 420) - 4, 10 + n * 22)) + "px";
+  var ww = Math.min(W - 20, a.width || 420), wh = Math.min(H - 20, a.height || 460);
+  e.style.width = ww + "px"; e.style.height = wh + "px";
+  e.style.left = Math.max(4, Math.min(W - ww - 4, 10 + n * 22)) + "px";
   e.style.top = Math.max(4, 10 + n * 22) + "px";
   if (builtins[id] && !(D.apps || []).some(function(x){ return x.id === id; })) builtins[id].make(body);
   else { var f = el("iframe"); f.src = "apps/" + encodeURIComponent(id) + "/index.html"; body.appendChild(f); }
