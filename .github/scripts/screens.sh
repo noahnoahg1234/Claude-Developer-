@@ -35,6 +35,13 @@ adb shell "run-as $PKG mkdir -p shared_prefs && cat /data/local/tmp/prefs.xml | 
 start --ei tab 0 --es run "/help;;/vm create demo web-server;;/vm exec demo ls -R /projects;;/os pkg install sheets;;/os open /apps/sheets;;/status"
 shot 2-chat 10
 
+# 4. One real message: with the placeholder code the API must answer 401, and the app must
+#    show "Connect code rejected". This proves the Claude SDK builds and sends requests on Android.
+start --ei tab 0 --es run "Hello Claude"
+shot 2b-chat-api 12
+adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+if adb shell cat /sdcard/ui.xml | grep -q "Connect code rejected"; then echo "API CHECK: PASS (got 401 handled)"; else echo "API CHECK: FAIL"; adb shell cat /sdcard/ui.xml | grep -o 'text="[^"]*"' | tail -15; fi
+
 start --ei tab 2; shot 3-vms
 start --ei tab 3; shot 4-minios-blank 6
 tap_text "Sample data" && shot 5-minios-sheets 3

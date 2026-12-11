@@ -29,13 +29,14 @@ private val DESTS = listOf(
 class MainActivity : ComponentActivity() {
     private val tabState = mutableIntStateOf(0)
 
-    /** Extras: "tab" (0-5) opens a tab; in debug builds "run" holds slash commands separated by ";;". */
+    /** Extras: "tab" (0-5) opens a tab; in debug builds "run" holds chat messages
+     *  or slash commands separated by ";;" (never honored in release builds). */
     private fun handle(intent: Intent?) {
         intent ?: return
         val t = intent.getIntExtra("tab", -1)
         if (t in DESTS.indices) tabState.intValue = t
         if (BuildConfig.DEBUG) intent.getStringExtra("run")?.split(";;")
-            ?.map { it.trim() }?.filter { it.startsWith("/") }
+            ?.map { it.trim() }?.filter { it.isNotEmpty() }
             ?.let { ClaudeDevApp.instance.startupCommands.addAll(it) }
     }
 

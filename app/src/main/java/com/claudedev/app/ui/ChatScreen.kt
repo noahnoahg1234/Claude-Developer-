@@ -201,9 +201,9 @@ class ChatViewModel : ViewModel() {
 @Composable
 fun ChatScreen(openTab: (Int) -> Unit, vm: ChatViewModel = viewModel()) {
     vm.openTab = openTab
-    LaunchedEffect(Unit) {
-        val app = ClaudeDevApp.instance
-        while (app.startupCommands.isNotEmpty()) vm.submit(app.startupCommands.removeAt(0))
+    val startup = ClaudeDevApp.instance.startupCommands
+    LaunchedEffect(startup.size) {
+        while (startup.isNotEmpty()) vm.submit(startup.removeAt(0))
     }
     var input by remember { mutableStateOf("") }
     val list = rememberLazyListState()

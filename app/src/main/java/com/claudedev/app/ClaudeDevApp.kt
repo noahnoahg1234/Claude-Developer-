@@ -29,7 +29,7 @@ class ClaudeDevApp : Application() {
     val openApp = mutableStateOf<OpenApp?>(null)
     var onClearTerminal: () -> Unit = {}
     /** Slash commands to run when the chat opens (debug builds only, used for screenshots/tests). */
-    val startupCommands = mutableListOf<String>()
+    val startupCommands = androidx.compose.runtime.mutableStateListOf<String>()
 
     override fun onCreate() {
         super.onCreate()
