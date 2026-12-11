@@ -1,0 +1,72 @@
+package com.claudedev.app
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.sp
+import com.claudedev.app.ui.*
+
+private data class Dest(val label: String, val icon: ImageVector)
+
+private val DESTS = listOf(
+    Dest("Claude", Icons.Default.AutoAwesome),
+    Dest("Browser", Icons.Default.Language),
+    Dest("VMs", Icons.Default.Dns),
+    Dest("Mini OS", Icons.Default.Terminal),
+    Dest("Dev", Icons.Default.Build),
+    Dest("Settings", Icons.Default.Settings),
+)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val settings = ClaudeDevApp.instance.settings
+        setContent {
+            ClaudeDevTheme {
+                var connected by remember { mutableStateOf(settings.isConnected) }
+                var tab by rememberSaveable { mutableIntStateOf(0) }
+                Surface(Modifier.fillMaxSize(), color = C.Bg) {
+                    if (!connected) {
+                        Box(Modifier.safeDrawingPadding()) { ConnectScreen { connected = true } }
+                    } else {
+                        Scaffold(
+                            containerColor = C.Bg,
+                            bottomBar = {
+                                NavigationBar(containerColor = C.Surface) {
+                                    DESTS.forEachIndexed { i, d ->
+                                        NavigationBarItem(
+                                            selected = tab == i, onClick = { tab = i },
+                                            icon = { Icon(d.icon, d.label) },
+                                            label = { Text(d.label, fontSize = 10.sp) },
+                                        )
+                                    }
+                                }
+                            },
+                        ) { pad ->
+                            Box(Modifier.padding(pad).consumeWindowInsets(pad).imePadding()) {
+                                when (tab) {
+                                    0 -> ChatScreen(openTab = { tab = it })
+                                    1 -> BrowserScreen()
+                                    2 -> VmScreen()
+                                    3 -> MiniOsScreen()
+                                    4 -> DevToolsScreen()
+                                    else -> SettingsScreen(onDisconnected = { connected = false })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

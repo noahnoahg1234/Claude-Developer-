@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Claude Dev</string>
+    <string name="accessibility_description">Lets Claude in Claude Dev read the screen and use apps on this phone for you: opening apps, tapping, typing, scrolling and pressing Back/Home. Claude only acts when you ask it to in the Claude Dev chat, and in Ask mode it asks before every action.</string>
+</resources>
