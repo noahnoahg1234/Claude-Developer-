@@ -7,7 +7,8 @@ PKG=com.claudedev.app
 APK=app/build/outputs/apk/debug/app-debug.apk
 mkdir -p shots
 shot() { sleep "${2:-4}"; adb exec-out screencap -p > "shots/$1.png"; echo "shot $1: $(stat -c %s shots/$1.png) bytes"; }
-start() { adb shell am start -n $PKG/.MainActivity "$@" >/dev/null; }
+# Pass the whole am command as one string so the device shell keeps quoted extras intact.
+start() { adb shell "am start -n $PKG/.MainActivity $*" >/dev/null; }
 tap_text() {  # tap the first on-screen element whose text matches
   adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
   local b; b=$(adb shell cat /sdcard/ui.xml | grep -o "text=\"$1\"[^>]*bounds=\"\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]\"" | head -1 | grep -o '\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]')
@@ -32,22 +33,22 @@ adb push prefs.xml /data/local/tmp/prefs.xml >/dev/null
 adb shell "run-as $PKG mkdir -p shared_prefs && cat /data/local/tmp/prefs.xml | run-as $PKG sh -c 'cat > shared_prefs/claude_dev.xml'"
 
 # 3. Chat with local slash commands (they run on the phone, no API call).
-start --ei tab 0 --es run "/help;;/vm create demo web-server;;/vm exec demo ls -R /projects;;/os pkg install sheets;;/os open /apps/sheets;;/status"
+start "--ei tab 0 --es run '/help;;/vm create demo web-server;;/vm exec demo ls -R /projects;;/os pkg install sheets;;/os open /apps/sheets;;/status'"
 shot 2-chat 10
 
 # 4. One real message: with the placeholder code the API must answer 401, and the app must
 #    show "Connect code rejected". This proves the Claude SDK builds and sends requests on Android.
-start --ei tab 0 --es run "Hello Claude"
+start "--ei tab 0 --es run 'Hello Claude'"
 shot 2b-chat-api 12
 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
 if adb shell cat /sdcard/ui.xml | grep -q "Connect code rejected"; then echo "API CHECK: PASS (got 401 handled)"; else echo "API CHECK: FAIL"; adb shell cat /sdcard/ui.xml | grep -o 'text="[^"]*"' | tail -15; fi
 
-start --ei tab 2; shot 3-vms
-start --ei tab 3; shot 4-minios-blank 6
+start "--ei tab 2"; shot 3-vms
+start "--ei tab 3"; shot 4-minios-blank 6
 tap_text "Sample data" && shot 5-minios-sheets 3
-start --ei tab 1; shot 6-browser 12
-start --ei tab 4; shot 7-devtools
-start --ei tab 5; shot 8-settings
+start "--ei tab 1"; shot 6-browser 12
+start "--ei tab 4"; shot 7-devtools
+start "--ei tab 5"; shot 8-settings
 
 echo "===== CRASHES ====="
 adb logcat -d | grep -E -A 30 "FATAL EXCEPTION" | head -150 || true

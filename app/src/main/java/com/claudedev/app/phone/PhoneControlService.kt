@@ -174,8 +174,9 @@ class PhoneControlService : AccessibilityService() {
             "recents" -> GLOBAL_ACTION_RECENTS
             "notifications" -> GLOBAL_ACTION_NOTIFICATIONS
             "quick_settings" -> GLOBAL_ACTION_QUICK_SETTINGS
-            "screenshot" -> GLOBAL_ACTION_TAKE_SCREENSHOT
-            "lock" -> GLOBAL_ACTION_LOCK_SCREEN
+            // These two only exist on Android 9+.
+            "screenshot" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) GLOBAL_ACTION_TAKE_SCREENSHOT else return false
+            "lock" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) GLOBAL_ACTION_LOCK_SCREEN else return false
             else -> return false
         }
         return performGlobalAction(id)
