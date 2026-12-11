@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sheets</title>
+<style>
+  :root { --bg:#1f1e1d; --s:#2b2a27; --s2:#353430; --o:#d97757; --t:#f5f4ef; --m:#9c9a92; --r:#e5675c; --g:#7fb77e; }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--t); font:14px system-ui,sans-serif; display:flex; flex-direction:column; height:100vh }
+  #bar { display:flex; gap:6px; padding:6px; background:var(--s); align-items:center }
+  #name { width:52px; text-align:center; font:600 13px monospace; color:var(--o) }
+  #fx { flex:1; background:var(--bg); color:var(--t); border:1px solid #555; border-radius:6px; padding:8px; font:14px monospace }
+  #tools { display:flex; gap:4px; padding:4px 6px; overflow-x:auto; background:var(--s) }
+  button { background:var(--s2); color:var(--t); border:0; border-radius:6px; padding:7px 10px; font-size:13px; white-space:nowrap }
+  button.p { background:var(--o); color:#fff }
+  #wrap { flex:1; overflow:auto }
+  table { border-collapse:collapse; font:13px monospace }
+  th { position:sticky; top:0; background:var(--s2); color:var(--m); font-weight:normal; padding:3px; min-width:30px; z-index:1 }
+  th.row { position:sticky; left:0; z-index:2 }
+  td { border:1px solid #3b3a36; min-width:76px; max-width:140px; height:26px; padding:2px 5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  td.num { text-align:right }
+  td.err { color:var(--r) }
+  td.sel { outline:2px solid var(--o); outline-offset:-2px; background:#3a2c25 }
+  td.rng { background:#33302b }
+  #status { padding:4px 8px; color:var(--m); font:12px monospace; background:var(--s) }
+  #panel { display:none; padding:8px; background:var(--s); border-top:1px solid #444 }
+  #panel textarea { width:100%; height:120px; background:var(--bg); color:var(--t); font:12px monospace }
+  canvas { width:100%; height:200px; background:var(--bg); border-radius:6px }
+</style>
+</head>
+<body>
+<div id="bar"><div id="name">A1</div><input id="fx" autocomplete="off" placeholder="Value or =formula"><button class="p" id="ok">✓</button></div>
+<div id="tools">
+  <button id="undo">↶ Undo</button><button id="redo">↷ Redo</button>
+  <button id="sample">Sample data</button><button id="chart">Chart</button>
+  <button id="csv">CSV</button><button id="clear">Clear</button>
+</div>
+<div id="wrap"><table id="grid"></table></div>
+<div id="panel"></div>
+<div id="status">Ready</div>
+<script>
+"use strict";
+const COLS = 26, ROWS = 50, KEY = "sheets.v1";
+const colName = i => String.fromCharCode(65 + i);
+const parseRef = r => { const m = /^\$?([A-Z])\$?(\d+)$/.exec(r.toUpperCase()); if (!m) return null;
+  const c = m[1].charCodeAt(0) - 65, row = +m[2] - 1; return (c < COLS && row >= 0 && row < ROWS) ? { c, r: row } : null; };
+const refName = (c, r) => colName(c) + (r + 1);
+
+class SheetError extends Error { constructor(code) { super(code); this.code = code; } }
+
+// ---------- Tokenizer ----------
+function tokenize(src) {
+  const toks = []; let i = 0;
+  while (i < src.length) {
+    const ch = src[i];
+    if (/\s/.test(ch)) { i++; continue; }
+    let m;
+    const rest = src.slice(i);
+    if ((m = /^\d+(\.\d+)?([eE][+-]?\d+)?/.exec(rest))) { toks.push({ t: "num", v: parseFloat(m[0]) }); i += m[0].length; continue; }
+    if (ch === '"') { let j = i + 1, s = ""; while (j < src.length && src[j] !== '"') s += src[j++];
+      if (j >= src.length) throw new SheetError("#ERR"); toks.push({ t: "str", v: s }); i = j + 1; continue; }
+    if ((m = /^\$?[A-Za-z]\$?\d+(:\$?[A-Za-z]\$?\d+)?/.exec(rest)) && !/^[A-Za-z]\d*\(/.test(rest)) {
+      toks.push({ t: m[1] ? "range" : "ref", v: m[0].toUpperCase().replace(/\$/g, "") }); i += m[0].length; continue; }
+    if ((m = /^[A-Za-z_][A-Za-z0-9_]*/.exec(rest))) { toks.push({ t: "id", v: m[0].toUpperCase() }); i += m[0].length; continue; }
+    if ((m = /^(<=|>=|<>)/.exec(rest))) { toks.push({ t: "op", v: m[0] }); i += 2; continue; }
+    if ("+-*/^&=<>(),%".includes(ch)) { toks.push({ t: "op", v: ch }); i++; continue; }
+    throw new SheetError("#ERR");
+  }
+  return toks;
+}
+
+// ---------- Parser (recursive descent -> AST) ----------
+function parse(src) {
+  const toks = tokenize(src); let p = 0;
+  const peek = () => toks[p], next = () => toks[p++];
+  const isOp = v => peek() && peek().t === "op" && peek().v === v;
+  function cmp() { let l = concat(); while (peek() && peek().t === "op" && ["=", "<>", "<", ">", "<=", ">="].includes(peek().v)) { const o = next().v; l = { k: "bin", o, l, r: concat() }; } return l; }
+  function concat() { let l = add(); while (isOp("&")) { next(); l = { k: "bin", o: "&", l, r: add() }; } return l; }
+  function add() { let l = mul(); while (isOp("+") || isOp("-")) { const o = next().v; l = { k: "bin", o, l, r: mul() }; } return l; }
+  function mul() { let l = pow(); while (isOp("*") || isOp("/")) { const o = next().v; l = { k: "bin", o, l, r: pow() }; } return l; }
+  function pow() { let l = unary(); if (isOp("^")) { next(); l = { k: "bin", o: "^", l, r: pow() }; } return l; }
+  function unary() { if (isOp("-")) { next(); return { k: "neg", e: unary() }; } if (isOp("+")) { next(); return unary(); } return postfix(); }
+  function postfix() { let e = primary(); while (isOp("%")) { next(); e = { k: "bin", o: "/", l: e, r: { k: "num", v: 100 } }; } return e; }
+  function primary() {
+    const t = next(); if (!t) throw new SheetError("#ERR");
+    if (t.t === "num") return { k: "num", v: t.v };
+    if (t.t === "str") return { k: "str", v: t.v };
+    if (t.t === "ref") return { k: "ref", v: t.v };
+    if (t.t === "range") return { k: "range", v: t.v };
+    if (t.t === "id") {
+      if (t.v === "TRUE" || t.v === "FALSE") return { k: "bool", v: t.v === "TRUE" };
+      if (!isOp("(")) throw new SheetError("#NAME?");
+      next(); const args = [];
+      if (!isOp(")")) { do { args.push(cmp()); } while (isOp(",") && next()); }
+      if (!isOp(")")) throw new SheetError("#ERR"); next();
+      return { k: "call", f: t.v, args };
+    }
+    if (t.t === "op" && t.v === "(") { const e = cmp(); if (!isOp(")")) throw new SheetError("#ERR"); next(); return e; }
+    throw new SheetError("#ERR");
+  }
+  const ast = cmp();
+  if (p < toks.length) throw new SheetError("#ERR");
+  return ast;
+}
+
+// ---------- Evaluator ----------
+const raw = {};        // "A1" -> text the user typed
+let values = {};       // "A1" -> computed value or SheetError
+let deps = {};         // "A1" -> Set of refs it reads
+
+function expandRange(r) {
+  const [a, b] = r.split(":").map(parseRef); if (!a || !b) throw new SheetError("#REF!");
+  const out = [];
+  for (let c = Math.min(a.c, b.c); c <= Math.max(a.c, b.c); c++)
+    for (let rr = Math.min(a.r, b.r); rr <= Math.max(a.r, b.r); rr++) out.push(refName(c, rr));
+  return out;
+}
+const toNum = v => { if (v instanceof SheetError) throw v; if (v === "" || v == null) return 0; if (typeof v === "boolean") return v ? 1 : 0;
+  const n = Number(v); if (isNaN(n)) throw new SheetError("#VALUE!"); return n; };
+const flat = args => args.flat(Infinity);
+const nums = args => flat(args).filter(v => { if (v instanceof SheetError) throw v; return typeof v === "number"; });
+
+const FN = {
+  SUM: a => nums(a).reduce((x, y) => x + y, 0),
+  AVERAGE: a => { const n = nums(a); if (!n.length) throw new SheetError("#DIV/0!"); return n.reduce((x, y) => x + y, 0) / n.length; },
+  MIN: a => { const n = nums(a); return n.length ? Math.min(...n) : 0; },
+  MAX: a => { const n = nums(a); return n.length ? Math.max(...n) : 0; },
+  COUNT: a => nums(a).length,
+  COUNTA: a => flat(a).filter(v => v !== "" && v != null).length,
+  ROUND: a => { const f = 10 ** toNum(a[1] ?? 0); return Math.round(toNum(a[0]) * f) / f; },
+  ABS: a => Math.abs(toNum(a[0])), SQRT: a => { const n = toNum(a[0]); if (n < 0) throw new SheetError("#NUM!"); return Math.sqrt(n); },
+  POWER: a => toNum(a[0]) ** toNum(a[1]), MOD: a => { const d = toNum(a[1]); if (d === 0) throw new SheetError("#DIV/0!"); return toNum(a[0]) % d; },
+  PI: () => Math.PI,
+  CONCAT: a => flat(a).map(v => { if (v instanceof SheetError) throw v; return v ?? ""; }).join(""),
+  LEN: a => String(a[0] ?? "").length, UPPER: a => String(a[0] ?? "").toUpperCase(), LOWER: a => String(a[0] ?? "").toLowerCase(),
+  AND: a => flat(a).every(v => !!toNum(v)), OR: a => flat(a).some(v => !!toNum(v)), NOT: a => !toNum(a[0]),
+};
+FN.AVG = FN.AVERAGE;
+
+function evalNode(n, self, stack) {
+  switch (n.k) {
+    case "num": case "str": case "bool": return n.v;
+    case "ref": { if (!parseRef(n.v)) throw new SheetError("#REF!"); deps[self].add(n.v); return cellValue(n.v, stack); }
+    case "range": return expandRange(n.v).map(r => { deps[self].add(r); return cellValue(r, stack); });
+    case "neg": return -toNum(evalNode(n.e, self, stack));
+    case "call": {
+      if (n.f === "IF") { const c = evalNode(n.args[0], self, stack); if (c instanceof SheetError) throw c;
+        return evalNode(toNum(c) ? n.args[1] : (n.args[2] ?? { k: "bool", v: false }), self, stack); }
+      const f = FN[n.f]; if (!f) throw new SheetError("#NAME?");
+      return f(n.args.map(a => evalNode(a, self, stack)));
+    }
+    case "bin": {
+      const l = evalNode(n.l, self, stack), r = evalNode(n.r, self, stack);
+      if (l instanceof SheetError) throw l; if (r instanceof SheetError) throw r;
+      switch (n.o) {
+        case "+": return toNum(l) + toNum(r); case "-": return toNum(l) - toNum(r);
+        case "*": return toNum(l) * toNum(r);
+        case "/": { const d = toNum(r); if (d === 0) throw new SheetError("#DIV/0!"); return toNum(l) / d; }
+        case "^": return toNum(l) ** toNum(r);
+        case "&": return String(l ?? "") + String(r ?? "");
+        case "=": return l == r; case "<>": return l != r;
+        case "<": return l < r; case ">": return l > r; case "<=": return l <= r; case ">=": return l >= r;
+      }
+    }
+  }
+  throw new SheetError("#ERR");
+}
+
+function cellValue(ref, stack = new Set()) {
+  if (ref in values) return values[ref];
+  if (stack.has(ref)) throw new SheetError("#CYCLE!");
+  const text = raw[ref];
+  let v;
+  if (text == null || text === "") v = "";
+  else if (text[0] !== "=") v = (text.trim() !== "" && !isNaN(Number(text))) ? Number(text) : text;
+  else {
+    deps[ref] = new Set(); stack.add(ref);
+    try { v = evalNode(parse(text.slice(1)), ref, stack); }
+    catch (e) { if (!(e instanceof SheetError)) e = new SheetError("#ERR");
+      // A cycle poisons every cell on the loop, not only the one that closed it.
+      v = e; }
+    stack.delete(ref);
+    if (v instanceof SheetError && v.code === "#CYCLE!") { values[ref] = v; return v; }
+  }
+  values[ref] = v;
+  return v;
+}
+
+function recalc() { values = {}; deps = {}; for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) cellValue(refName(c, r)); }
+
+function display(v) {
+  if (v instanceof SheetError) return v.code;
+  if (typeof v === "boolean") return v ? "TRUE" : "FALSE";
+  if (typeof v === "number") return Number.isInteger(v) ? String(v) : String(+v.toFixed(6));
+  return v ?? "";
+}
+
+// ---------- Undo / redo / persistence ----------
+const undoStack = [], redoStack = [];
+function setCell(ref, text, record = true) {
+  ref = ref.toUpperCase(); if (!parseRef(ref)) throw new Error("bad ref " + ref);
+  const before = raw[ref] ?? "";
+  if (before === text) return;
+  if (record) { undoStack.push([[ref, before, text]]); redoStack.length = 0; }
+  if (text === "") delete raw[ref]; else raw[ref] = text;
+  commit();
+}
+function setMany(changes) { // [[ref, text]] as one undo step
+  const step = changes.map(([ref, text]) => [ref, raw[ref] ?? "", text]);
+  undoStack.push(step); redoStack.length = 0;
+  step.forEach(([ref, , text]) => { if (text === "") delete raw[ref]; else raw[ref] = text; });
+  commit();
+}
+function undo() { const s = undoStack.pop(); if (!s) return; s.forEach(([ref, b]) => { if (b === "") delete raw[ref]; else raw[ref] = b; }); redoStack.push(s); commit(); }
+function redo() { const s = redoStack.pop(); if (!s) return; s.forEach(([ref, , a]) => { if (a === "") delete raw[ref]; else raw[ref] = a; }); undoStack.push(s); commit(); }
+function commit() { recalc(); localStorage.setItem(KEY, JSON.stringify(raw)); render(); }
+
+// ---------- UI ----------
+let sel = { c: 0, r: 0 }, anchor = null;
+const grid = document.getElementById("grid"), fx = document.getElementById("fx"), nameEl = document.getElementById("name"), statusEl = document.getElementById("status");
+function build() {
+  let h = "<tr><th class='row'></th>" + Array.from({ length: COLS }, (_, c) => `<th>${colName(c)}</th>`).join("") + "</tr>";
+  for (let r = 0; r < ROWS; r++) h += `<tr><th class='row'>${r + 1}</th>` + Array.from({ length: COLS }, (_, c) => `<td id="${refName(c, r)}"></td>`).join("") + "</tr>";
+  grid.innerHTML = h;
+}
+function selRange() { const a = anchor || sel; return { c1: Math.min(a.c, sel.c), c2: Math.max(a.c, sel.c), r1: Math.min(a.r, sel.r), r2: Math.max(a.r, sel.r) }; }
+function render() {
+  const g = selRange();
+  for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) {
+    const ref = refName(c, r), td = document.getElementById(ref), v = values[ref];
+    td.textContent = display(v);
+    td.className = (typeof v === "number" ? "num " : "") + (v instanceof SheetError ? "err " : "") +
+      (c === sel.c && r === sel.r ? "sel" : (c >= g.c1 && c <= g.c2 && r >= g.r1 && r <= g.r2 && anchor ? "rng" : ""));
+  }
+  const ref = refName(sel.c, sel.r);
+  nameEl.textContent = anchor ? `${refName(g.c1, g.r1)}:${refName(g.c2, g.r2)}` : ref;
+  if (document.activeElement !== fx) fx.value = raw[ref] ?? "";
+  const n = []; for (let c = g.c1; c <= g.c2; c++) for (let r = g.r1; r <= g.r2; r++) { const v = values[refName(c, r)]; if (typeof v === "number") n.push(v); }
+  statusEl.textContent = n.length > 1 ? `Sum ${display(n.reduce((a, b) => a + b, 0))} · Avg ${display(n.reduce((a, b) => a + b, 0) / n.length)} · Count ${n.length}`
+    : `${ref}: ${deps[ref] && deps[ref].size ? "reads " + [...deps[ref]].slice(0, 6).join(", ") : "ready"}`;
+}
+function select(c, r, extend) { if (extend) { anchor = anchor || { ...sel }; } else anchor = null; sel = { c: Math.max(0, Math.min(COLS - 1, c)), r: Math.max(0, Math.min(ROWS - 1, r)) }; fx.value = raw[refName(sel.c, sel.r)] ?? ""; render(); }
+function commitInput(move) { setCell(refName(sel.c, sel.r), fx.value); if (move) select(sel.c, sel.r + 1); }
+
+grid.addEventListener("click", e => { const td = e.target.closest("td"); if (!td) return; const p = parseRef(td.id); select(p.c, p.r, e.shiftKey || longSel); longSel = false; });
+let longSel = false, pressTimer;
+grid.addEventListener("touchstart", () => { pressTimer = setTimeout(() => { longSel = true; statusEl.textContent = "Range mode: tap the end cell"; }, 500); }, { passive: true });
+grid.addEventListener("touchend", () => clearTimeout(pressTimer));
+fx.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); commitInput(true); fx.blur(); } if (e.key === "Escape") { fx.value = raw[refName(sel.c, sel.r)] ?? ""; fx.blur(); } });
+document.getElementById("ok").onclick = () => commitInput(false);
+document.addEventListener("keydown", e => {
+  if (document.activeElement === fx) return;
+  const mv = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
+  if (mv) { e.preventDefault(); select(sel.c + mv[0], sel.r + mv[1], e.shiftKey); }
+  else if ((e.ctrlKey || e.metaKey) && e.key === "z") { e.preventDefault(); undo(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key === "y") { e.preventDefault(); redo(); }
+  else if (e.key === "Delete" || e.key === "Backspace") { const g = selRange(), ch = [];
+    for (let c = g.c1; c <= g.c2; c++) for (let r = g.r1; r <= g.r2; r++) ch.push([refName(c, r), ""]); setMany(ch); }
+  else if (e.key === "Enter") fx.focus();
+});
+document.getElementById("undo").onclick = undo;
+document.getElementById("redo").onclick = redo;
+document.getElementById("clear").onclick = () => { if (confirm("Clear the whole sheet?")) setMany(Object.keys(raw).map(k => [k, ""])); };
+document.getElementById("sample").onclick = () => setMany([
+  ["A1", "Item"], ["B1", "Qty"], ["C1", "Price"], ["D1", "Total"],
+  ["A2", "Coffee"], ["B2", "3"], ["C2", "4.5"], ["D2", "=B2*C2"],
+  ["A3", "Bagel"], ["B3", "2"], ["C3", "2.25"], ["D3", "=B3*C3"],
+  ["A4", "Juice"], ["B4", "1"], ["C4", "5"], ["D4", "=B4*C4"],
+  ["A6", "Subtotal"], ["D6", "=SUM(D2:D4)"], ["A7", "Tax 8%"], ["D7", "=ROUND(D6*8%,2)"],
+  ["A8", "Total"], ["D8", "=D6+D7"], ["A9", "Big order?"], ["D9", "=IF(D8>20,\"yes\",\"no\")"],
+]);
+const panel = document.getElementById("panel");
+document.getElementById("csv").onclick = () => {
+  panel.style.display = panel.style.display === "block" && panel.dataset.k === "csv" ? "none" : "block"; panel.dataset.k = "csv";
+  panel.innerHTML = "<textarea readonly></textarea>"; panel.firstChild.value = toCSV(); console.log("CSV exported");
+};
+document.getElementById("chart").onclick = () => {
+  panel.style.display = panel.style.display === "block" && panel.dataset.k === "chart" ? "none" : "block"; panel.dataset.k = "chart";
+  panel.innerHTML = "<canvas></canvas>"; drawChart(panel.firstChild);
+};
+function toCSV() {
+  let maxC = 0, maxR = 0;
+  Object.keys(raw).forEach(k => { const p = parseRef(k); maxC = Math.max(maxC, p.c); maxR = Math.max(maxR, p.r); });
+  const q = s => /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  const lines = [];
+  for (let r = 0; r <= maxR; r++) { const row = []; for (let c = 0; c <= maxC; c++) row.push(q(display(values[refName(c, r)]))); lines.push(row.join(",")); }
+  return lines.join("\n");
+}
+function drawChart(cv) {
+  // Bars for the numbers in the selection (or the selected column), labeled by column A.
+  let g = selRange(); if (!anchor) g = { c1: sel.c, c2: sel.c, r1: 0, r2: ROWS - 1 };
+  const pts = [];
+  for (let r = g.r1; r <= g.r2; r++) for (let c = g.c1; c <= g.c2; c++) { const v = values[refName(c, r)]; if (typeof v === "number") pts.push({ label: display(values["A" + (r + 1)]) || refName(c, r), v }); }
+  cv.width = cv.clientWidth * devicePixelRatio; cv.height = cv.clientHeight * devicePixelRatio;
+  const x = cv.getContext("2d"); x.scale(devicePixelRatio, devicePixelRatio);
+  const W = cv.clientWidth, H = cv.clientHeight; x.fillStyle = "#9c9a92"; x.font = "11px sans-serif";
+  if (!pts.length) { x.fillText("Select cells with numbers to chart", 10, 20); return; }
+  const max = Math.max(...pts.map(p => Math.abs(p.v)), 1), bw = (W - 20) / pts.length;
+  pts.forEach((p, i) => { const h = (Math.abs(p.v) / max) * (H - 40); x.fillStyle = p.v < 0 ? "#e5675c" : "#d97757";
+    x.fillRect(10 + i * bw + 3, H - 22 - h, bw - 6, h); x.fillStyle = "#9c9a92"; x.fillText(String(p.label).slice(0, 8), 10 + i * bw + 3, H - 8);
+    x.fillText(display(p.v), 10 + i * bw + 3, H - 26 - h); });
+  window.__chartBars = pts.length;
+}
+
+// Test / automation hooks (used by Claude and tests).
+window.sheet = { set: setCell, setMany, get: r => values[r.toUpperCase()], show: r => display(values[r.toUpperCase()]), undo, redo, csv: toCSV, select, raw };
+
+build();
+try { Object.assign(raw, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (e) { console.log("Could not load saved sheet"); }
+recalc(); render();
+console.log("Sheets ready: " + Object.keys(raw).length + " cells loaded");
+</script>
+</body>
+</html>

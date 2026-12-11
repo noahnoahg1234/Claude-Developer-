@@ -24,6 +24,16 @@ class MiniOs(context: Context) {
 
     var host: Host? = null
     private val root = File(context.filesDir, "minios").apply { mkdirs() }
+    private val assets = context.assets
+
+    /** Bigger packages shipped as app assets under assets/minios/NAME/. */
+    private fun assetPackages(): List<String> = assets.list("minios")?.toList() ?: emptyList()
+
+    private fun installAsset(name: String, dest: File) {
+        for (entry in assets.list("minios/$name") ?: emptyArray()) {
+            assets.open("minios/$name/$entry").use { input -> File(dest, entry).outputStream().use { input.copyTo(it) } }
+        }
+    }
     var cwd = "/home"
         private set
     private val env = linkedMapOf("USER" to "claude", "HOSTNAME" to "claude-dev", "SHELL" to "msh", "PATH" to "/bin")
@@ -223,11 +233,15 @@ class MiniOs(context: Context) {
             }
             "apps" -> R(File(root, "apps").listFiles()?.filter { it.isDirectory }?.joinToString("\n") { it.name }?.ifEmpty { "(no apps — try: pkg list)" } ?: "")
             "pkg" -> when (a.firstOrNull()) {
-                "list" -> R("Available packages:\n" + StarterApps.all.keys.joinToString("\n") { "  $it" })
+                "list" -> R("Available packages:\n" + (StarterApps.all.keys + assetPackages()).sorted().joinToString("\n") { "  $it" })
                 "install" -> {
                     val name = a.getOrNull(1) ?: return R("usage: pkg install NAME", false)
-                    val html = StarterApps.all[name] ?: return R("pkg: unknown package $name", false)
-                    File(root, "apps/$name").apply { mkdirs() }.resolve("index.html").writeText(html)
+                    val dir = File(root, "apps/$name")
+                    when {
+                        name in assetPackages() -> { dir.mkdirs(); installAsset(name, dir) }
+                        StarterApps.all[name] != null -> { dir.mkdirs(); File(dir, "index.html").writeText(StarterApps.all.getValue(name)) }
+                        else -> return R("pkg: unknown package $name", false)
+                    }
                     R("Installed $name -> /apps/$name/index.html")
                 }
                 "remove" -> { File(root, "apps/${a.getOrNull(1)}").deleteRecursively(); R("Removed") }
