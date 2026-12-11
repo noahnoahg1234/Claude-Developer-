@@ -118,8 +118,8 @@ class PhoneControlService : AccessibilityService() {
         return null
     }
 
-    fun global(action: String): Boolean = performGlobalAction(
-        when (action.lowercase()) {
+    fun global(action: String): Boolean {
+        val id = when (action.lowercase()) {
             "back" -> GLOBAL_ACTION_BACK
             "home" -> GLOBAL_ACTION_HOME
             "recents" -> GLOBAL_ACTION_RECENTS
@@ -129,7 +129,8 @@ class PhoneControlService : AccessibilityService() {
             "lock" -> GLOBAL_ACTION_LOCK_SCREEN
             else -> return false
         }
-    )
+        return performGlobalAction(id)
+    }
 
     suspend fun gesture(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean {
         val path = Path().apply { moveTo(x1, y1); lineTo(x2, y2) }

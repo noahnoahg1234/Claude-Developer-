@@ -33,7 +33,7 @@ import kotlinx.coroutines.launch
 fun BrowserScreen() {
     val b = ClaudeDevApp.instance.browser
     val scope = rememberCoroutineScope()
-    var address by remember(b.url.value) { mutableStateOf(b.url.value) }
+    var address by remember(b.pageUrl.value) { mutableStateOf(b.pageUrl.value) }
     var showConsole by remember { mutableStateOf(false) }
     var jsInput by remember { mutableStateOf("") }
 
@@ -66,7 +66,7 @@ fun BrowserScreen() {
             IconButton(onClick = { scope.launch { b.navigate("reload") } }) { Icon(Icons.Default.Refresh, "Reload") }
             IconButton(onClick = { showConsole = !showConsole }) { Icon(Icons.Default.Code, "Console", tint = if (showConsole) C.Orange else C.Muted) }
         }
-        if (b.loading.value) LinearProgressIndicator(progress = { b.progress.value / 100f }, Modifier.fillMaxWidth(), color = C.Orange)
+        if (b.loading.value) LinearProgressIndicator(progress = { b.loadProgress.value / 100f }, Modifier.fillMaxWidth(), color = C.Orange)
 
         AndroidView(
             factory = { ctx -> FrameLayout(ctx).apply { b.detach(); addView(b.webView) } },

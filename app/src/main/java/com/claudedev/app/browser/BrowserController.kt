@@ -38,10 +38,10 @@ class BrowserController(private val appContext: Context) {
 
     data class Tab(val id: Int, var url: String, var title: String)
 
-    val url = mutableStateOf("https://www.google.com")
-    val title = mutableStateOf("")
+    val pageUrl = mutableStateOf("https://www.google.com")
+    val pageTitle = mutableStateOf("")
     val loading = mutableStateOf(false)
-    val progress = mutableStateOf(0)
+    val loadProgress = mutableStateOf(0)
     val tabs = mutableStateListOf(Tab(0, "https://www.google.com", "New tab"))
     val activeTab = mutableStateOf(0)
     val console = mutableStateListOf<String>()
@@ -58,10 +58,10 @@ class BrowserController(private val appContext: Context) {
             settings.displayZoomControls = false
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView, u: String, favicon: Bitmap?) {
-                    loading.value = true; url.value = u
+                    loading.value = true; pageUrl.value = u
                 }
                 override fun onPageFinished(view: WebView, u: String) {
-                    loading.value = false; url.value = u; title.value = view.title ?: u
+                    loading.value = false; pageUrl.value = u; pageTitle.value = view.title ?: u
                     tabs.indexOfFirst { it.id == activeTab.value }.takeIf { it >= 0 }?.let {
                         tabs[it] = tabs[it].copy(url = u, title = view.title ?: u)
                     }
@@ -69,14 +69,14 @@ class BrowserController(private val appContext: Context) {
                 }
             }
             webChromeClient = object : WebChromeClient() {
-                override fun onProgressChanged(view: WebView, p: Int) { progress.value = p }
+                override fun onProgressChanged(view: WebView, p: Int) { loadProgress.value = p }
                 override fun onConsoleMessage(m: ConsoleMessage): Boolean {
                     console.add("[${m.messageLevel()}] ${m.message()} (${m.sourceId().substringAfterLast('/')}:${m.lineNumber()})")
                     if (console.size > 500) console.removeAt(0)
                     return true
                 }
             }
-            loadUrl(url.value)
+            loadUrl(pageUrl.value)
         }
     }
 
@@ -102,7 +102,7 @@ class BrowserController(private val appContext: Context) {
 
     suspend fun readText(maxChars: Int = 20_000): String {
         val text = webView.eval("document.body ? document.body.innerText : ''")
-        return "URL: ${url.value}\nTitle: ${title.value}\n\n" + text.take(maxChars)
+        return "URL: ${pageUrl.value}\nTitle: ${pageTitle.value}\n\n" + text.take(maxChars)
     }
 
     suspend fun links(): String = webView.eval(
