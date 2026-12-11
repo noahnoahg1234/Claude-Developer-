@@ -133,7 +133,12 @@ class FileTools(private val context: Context, private val workspace: Workspace) 
             f.walkTopDown().filter { it != f }.forEach { if (it.isDirectory) dirs++ else { files++; bytes += it.length() } }
             return "${projects.relative(f)}/\nFolder: $files files in $dirs subfolders, ${Packer.human(bytes)}\nModified $time"
         }
-        val type = Packer.sniff(f)?.let { "$it archive" } ?: sniffType(f)
+        val type = when (val a = Packer.sniff(f)) {
+            null -> sniffType(f)
+            "exe" -> "Windows program, self-extracting archive made by Claude Dev"
+            "gz" -> "gzip-compressed file"
+            else -> "$a archive"
+        }
         val lines = if (type.startsWith("text")) "\nLines: " + f.bufferedReader().useLines { it.count() } else ""
         return "${projects.relative(f)}\nSize: ${Packer.human(f.length())} (${f.length()} bytes)\nType: $type\nModified $time$lines"
     }
