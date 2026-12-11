@@ -114,7 +114,7 @@ fun ClaudeCodeSetup() {
         color = C.Muted, fontSize = 12.sp)
     TextButton(onClick = { showSteps = !showSteps }) { Text(if (showSteps) "Hide separate commands" else "Show separate commands") }
     if (showSteps) {
-        CommandBox("Install Claude Code", "pkg update -y && pkg install -y nodejs && npm install -g @anthropic-ai/claude-code")
+        CommandBox("Install Claude Code", "pkg update -y && pkg install -y nodejs && npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code")
         CommandBox("Add Claude Dev to Claude Code", McpServer.addCommand("127.0.0.1", s.mcpPort, token))
         CommandBox("Start Claude Code", "claude")
     }

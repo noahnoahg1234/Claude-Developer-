@@ -307,7 +307,7 @@ class McpServer(
          * already there), replaces any old Claude Dev entry, then starts Claude Code so you can log in.
          */
         fun termuxSetup(port: Int, token: String) =
-            "pkg update -y && pkg install -y nodejs && (command -v claude >/dev/null || npm install -g @anthropic-ai/claude-code) && " +
+            "pkg update -y && pkg install -y nodejs && (command -v claude >/dev/null || npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code) && " +
                 "(claude mcp remove --scope user claude-dev >/dev/null 2>&1; true) && ${addCommand("127.0.0.1", port, token)} && claude"
 
         fun toJson(v: Any?): Any = when (v) {
