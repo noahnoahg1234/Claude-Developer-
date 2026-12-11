@@ -70,14 +70,20 @@ tap_desc() {
   local n; n=($(echo "$b" | tr -d '[]' | tr ',' ' '))
   adb shell input tap $(( (n[0] + n[2]) / 2 )) $(( (n[1] + n[3]) / 2 )); echo "tapped '$1'"
 }
-tap_desc "Edit"; sleep 1
+adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+echo "edit buttons: $(adb shell cat /sdcard/ui.xml | grep -o 'content-desc="Edit"[^>]*bounds="[^"]*"' | grep -o 'bounds="[^"]*"' | tr '\n' ' ')"
+adb shell input tap 765 190; sleep 2   # the pencil (Edit) button in the editor's top bar
+adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+echo "editor status: $(adb shell cat /sdcard/ui.xml | grep -o 'text="Ln [^"]*"')"
 adb shell input tap 700 545; sleep 1          # end of line 6 "});"
 adb shell input keyevent KEYCODE_MOVE_END
 adb shell input keyevent KEYCODE_ENTER
 adb shell input text "function%sgreet(name)%s{"
 adb shell input keyevent KEYCODE_ENTER
 adb shell input text "return%s'Hi%s'%s+%sname;"
-shot 3e-code-editing 2
+sleep 1; adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+echo "after typing: $(adb shell cat /sdcard/ui.xml | grep -o 'text="Ln [^"]*"')"
+shot 3e-code-editing 1
 start "--ei tab 4"; shot 3-vms
 start "--ei tab 5"; shot 4-minios 6
 start "--ei tab 3"; shot 6-browser 12
