@@ -23,10 +23,12 @@ internal fun decodeJsResult(raw: String?): String {
     return runCatching { JSONArray("[$raw]").get(0).toString() }.getOrDefault(raw)
 }
 
+internal const val JS_TIMEOUT = "JS timed out"
+
 internal suspend fun WebView.evalOnMain(code: String): String = withContext(Dispatchers.Main) {
     val d = CompletableDeferred<String>()
     evaluateJavascript(code) { d.complete(decodeJsResult(it)) }
-    withTimeoutOrNull(20_000) { d.await() } ?: "JS timed out"
+    withTimeoutOrNull(20_000) { d.await() } ?: JS_TIMEOUT
 }
 
 /**
@@ -148,6 +150,32 @@ class BrowserController(private val appContext: Context) {
         "ok: $action"
     }
 
+    /** The page as a JPEG (base64), or null if it couldn't be drawn. */
+    suspend fun screenshot(): String? = withContext(Dispatchers.Main) {
+        val wv = webView
+        if (wv.width == 0 || wv.height == 0) {
+            // Not on screen: lay it out at phone size so it can still be drawn.
+            val m = appContext.resources.displayMetrics
+            wv.measure(android.view.View.MeasureSpec.makeMeasureSpec(m.widthPixels, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec((m.heightPixels * 0.8).toInt(), android.view.View.MeasureSpec.EXACTLY))
+            wv.layout(0, 0, wv.measuredWidth, wv.measuredHeight)
+            kotlinx.coroutines.delay(600)
+        }
+        if (wv.width == 0 || wv.height == 0) return@withContext null
+        val bmp = Bitmap.createBitmap(wv.width, wv.height, Bitmap.Config.ARGB_8888)
+        wv.draw(android.graphics.Canvas(bmp))
+        withContext(Dispatchers.Default) {
+            // A blank capture means the page wasn't drawn.
+            val first = bmp.getPixel(0, 0)
+            val blank = (0 until 40).all { i -> bmp.getPixel((i * 37) % bmp.width, (i * 53) % bmp.height) == first }
+            if (blank && bmp.getPixel(bmp.width / 2, bmp.height / 3) == first) return@withContext null
+            val scale = minOf(1f, 1024f / maxOf(bmp.width, bmp.height))
+            val out = if (scale < 1f) Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true) else bmp
+            val bytes = java.io.ByteArrayOutputStream().also { out.compress(Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray()
+            android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+        }
+    }
+
     fun newTab(u: String = "https://www.google.com") {
         val t = Tab(nextTabId++, u, "New tab")
         tabs.add(t); switchTab(t.id)
@@ -168,10 +196,13 @@ class BrowserController(private val appContext: Context) {
 
 /** A hidden WebView used as the Mini OS JavaScript engine. */
 @SuppressLint("SetJavaScriptEnabled")
-class JsEngine(appContext: Context) {
-    private val webView: WebView by lazy {
-        WebView(appContext).apply { settings.javaScriptEnabled = true; loadData("<html></html>", "text/html", "utf-8") }
-    }
+class JsEngine(private val appContext: Context) {
+    private var view: WebView? = null
+
+    private fun engine(): WebView = view ?: WebView(appContext).apply {
+        settings.javaScriptEnabled = true
+        loadData("<html></html>", "text/html", "utf-8")
+    }.also { view = it }
 
     suspend fun eval(code: String): String {
         val wrapped = """(function(){var __o=[];var __l=console.log;
@@ -179,6 +210,13 @@ class JsEngine(appContext: Context) {
             var __r;try{__r=(0,eval)(${JSONObject.quote(code)})}catch(e){__o.push('Error: '+e)}
             console.log=__l;if(__r!==undefined)__o.push(typeof __r==='object'?JSON.stringify(__r):String(__r));
             return __o.join('\n');})()"""
-        return withContext(Dispatchers.Main) { webView.evalOnMain(wrapped) }
+        return withContext(Dispatchers.Main) {
+            val r = engine().evalOnMain(wrapped)
+            if (r == JS_TIMEOUT) {
+                // An endless loop would block this engine forever: throw it away and start a fresh one.
+                view?.destroy(); view = null
+                "Error: the script ran for more than 20 seconds and was stopped (endless loop?)."
+            } else r
+        }
     }
 }

@@ -10,6 +10,7 @@ import com.claudedev.app.phone.AppControl
 import com.claudedev.app.phone.Hardware
 import com.claudedev.app.phone.Workspace
 import com.claudedev.app.phone.PhoneControlService
+import com.claudedev.app.projects.CodeTools
 import com.claudedev.app.vm.VmManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -94,6 +95,7 @@ class PhoneTools(
             mapOf("selector" to str("CSS selector"), "text" to str("Text"), "submit" to bool("Submit the form")), listOf("selector", "text")),
         ToolSpec("browser_js", "Run JavaScript on the current page and return the result.", mapOf("code" to str("JS expression")), listOf("code")),
         ToolSpec("browser_nav", "Go back, forward or reload.", mapOf("action" to enumOf("Action", "back", "forward", "reload")), listOf("action")),
+        ToolSpec("browser_screenshot", "See the current browser page as an image, e.g. to check how a web project you built looks.", emptyMap()),
 
         // --- Seeing the phone ---
         ToolSpec("phone_screenshot", "Take a screenshot of the phone screen and look at it (Android 11+). Use it when phone_read_screen is not enough, e.g. for images, games, maps or canvas apps. The reply says how to turn image pixels into tap coordinates.",
@@ -141,6 +143,22 @@ class PhoneTools(
         ToolSpec("file_move", "Move or rename a file or folder.", mapOf("from" to str("From"), "to" to str("To")), listOf("from", "to")),
         ToolSpec("file_copy", "Copy a file or folder.", mapOf("from" to str("From"), "to" to str("To")), listOf("from", "to")),
         ToolSpec("file_delete", "Delete a file or folder.", mapOf("path" to str("Path")), listOf("path"), sensitive = true),
+        ToolSpec("file_edit_lines", "Replace lines start_line..end_line (1-based, inclusive) with new_text. To insert without removing anything, set end_line = start_line - 1. Read the file with line numbers first.",
+            mapOf("path" to str("Path"), "start_line" to int("First line to replace"), "end_line" to int("Last line to replace"),
+                "new_text" to str("Replacement text (may be several lines, or empty to delete)")), listOf("path", "start_line", "end_line", "new_text")),
+        ToolSpec("file_history", "List saved versions of a file. A version is kept before every change you or the user make, so mistakes can be undone.",
+            mapOf("path" to str("Path")), listOf("path")),
+        ToolSpec("file_diff", "Show what changed in a file: the current file against a saved version (default the latest), or against another file.",
+            mapOf("path" to str("Path"), "version" to int("Version number from file_history (1 = latest)"), "other_path" to str("Compare with this file instead")), listOf("path")),
+        ToolSpec("file_restore", "Put back a saved version of a file (the current content is kept as a version too).",
+            mapOf("path" to str("Path"), "version" to int("Version number from file_history, default 1")), listOf("path")),
+        ToolSpec("code_outline", "List the classes, functions, CSS rules or headings in a code file with line numbers. Fast way to find your way around big files.",
+            mapOf("path" to str("Path")), listOf("path")),
+        ToolSpec("code_check", "Check a file for syntax errors: JavaScript, JSON, HTML tags, CSS, shell (sh -n), and bracket balance for Kotlin/Java/C-like code. Run it after editing.",
+            mapOf("path" to str("Path")), listOf("path")),
+        ToolSpec("file_download", "Download a file from the internet into Claude Projects (max 25 MB), e.g. a library or an image.",
+            mapOf("url" to str("URL"), "path" to str("Where to save it, e.g. my-app/lib/chart.js")), listOf("url", "path")),
+        ToolSpec("file_unzip", "Extract a .zip in Claude Projects.", mapOf("path" to str("The .zip file"), "dest" to str("Folder to extract to, default next to the zip")), listOf("path")),
         ToolSpec("memory_read", "Read your long-term memory: notes you saved about the user and their projects in past conversations. Check it at the start of new tasks.",
             emptyMap()),
         ToolSpec("memory_save", "Save a note to long-term memory so you remember it in future conversations (preferences, project facts). replace=true rewrites the whole memory.",
@@ -151,13 +169,16 @@ class PhoneTools(
                 "required" to listOf("task", "status")))), listOf("items")),
 
         // --- Showing things to the user ---
-        ToolSpec("show_user", "Switch Claude Dev to a screen so the user can see your work: chat, projects, files, browser, vms, minios, dev or settings. With 'path', opens that file or folder in the Files screen.",
+        ToolSpec("show_user", "Switch Claude Dev to a screen so the user can see your work: chat, projects, files, browser, vms, minios, dev or settings. With 'path', opens that file or folder in the code editor (and jumps to 'line').",
             mapOf("screen" to enumOf("Screen", "chat", "projects", "files", "browser", "vms", "minios", "dev", "settings"),
-                "path" to str("Optional file or folder in Claude Projects to open")), listOf("screen")),
+                "path" to str("Optional file or folder in Claude Projects to open"), "line" to int("Line to show in the file")), listOf("screen")),
         ToolSpec("notify", "Post a phone notification, e.g. when a long task is done.",
             mapOf("title" to str("Title"), "text" to str("Text")), listOf("title")),
 
         // --- Dev tools ---
+        ToolSpec("dev_convert", "Quick conversions: base64_encode, base64_decode, url_encode, url_decode, sha256, sha1, md5, json_format, json_minify, uuid, now (current time), unix_to_date, html_escape.",
+            mapOf("op" to enumOf("Operation", "base64_encode", "base64_decode", "url_encode", "url_decode", "sha256", "sha1", "md5",
+                "json_format", "json_minify", "uuid", "now", "unix_to_date", "html_escape"), "text" to str("Input text")), listOf("op")),
         ToolSpec("http_request", "Make an HTTP request (API testing).",
             mapOf("method" to str("GET, POST, PUT, PATCH, DELETE"), "url" to str("URL"),
                 "headers" to mapOf("type" to "object", "description" to "Header map"), "body" to str("Request body")),
@@ -179,7 +200,40 @@ class PhoneTools(
             ToolOutput("Screen ${shot.screenW}x${shot.screenH} px, image ${shot.imageW}x${shot.imageH}. " +
                 "To tap a point in the image, multiply its x and y by ${"%.3f".format(f)} and use phone_tap with x/y.", shot.jpegBase64)
         }
+        "browser_screenshot" -> {
+            val jpeg = browser.screenshot() ?: throw IllegalStateException(
+                "Couldn't capture the page. Open it with show_user(screen=browser) and try again.")
+            ToolOutput("Browser page: ${browser.pageTitle.value} — ${browser.pageUrl.value}", jpeg)
+        }
         else -> ToolOutput(text(name, input))
+    }
+
+    private val history get() = projects.history
+
+    /** Syntax check for a file's text (used by code_check and the editor). */
+    suspend fun checkCode(name: String, text: String): String {
+        CodeTools.check(name, text)?.let { return it }
+        return when (name.substringAfterLast('.', "").lowercase()) {
+            "js", "mjs", "cjs" -> {
+                val r = os.evalJs("(function(){try{new Function(${org.json.JSONObject.quote(text)});return 'OK: no syntax errors'}" +
+                    "catch(e){return 'Syntax error: '+e.message}})()")
+                if (r.contains("import statement") || r.contains("'export'")) "Uses ES modules (import/export); can't check modules here." else r
+            }
+            "sh", "bash" -> withContext(Dispatchers.IO) {
+                val tmp = File.createTempFile("check", ".sh", context.cacheDir)
+                try { tmp.writeText(text); DevUtils.shell(context, "sh -n '${tmp.path}' && echo 'OK: no syntax errors'").replace(tmp.path, name) }
+                finally { tmp.delete() }
+            }
+            else -> "Can't check .${name.substringAfterLast('.', "")} files here."
+        }
+    }
+
+    private fun version(f: File, n: Int?): File {
+        val vs = history.versions(f)
+        require(vs.isNotEmpty()) { "No saved versions of ${projects.relative(f)}" }
+        val i = (n ?: 1)
+        require(i in 1..vs.size) { "Version must be 1..${vs.size}" }
+        return vs[i - 1]
     }
 
     private suspend fun text(name: String, input: Map<String, Any?>): String = when (name) {
@@ -223,6 +277,7 @@ class PhoneTools(
         }
         "file_write" -> withContext(Dispatchers.IO) {
             val f = workspace.resolve(input.s("path")!!); f.parentFile?.mkdirs()
+            history.backup(f)
             if (input.b("append")) f.appendText(input.s("content") ?: "") else f.writeText(input.s("content") ?: "")
             "Wrote ${f.length()} bytes to ${input.s("path")}"
         }
@@ -234,21 +289,76 @@ class PhoneTools(
             while (at >= 0) { n++; at = body.indexOf(old, at + old.length) }
             when (n) {
                 0 -> throw IllegalArgumentException("old_text not found")
-                1 -> { f.writeText(body.replace(old, input.s("new_text") ?: "")); "Edited ${input.s("path")}" }
+                1 -> { history.backup(f); f.writeText(body.replace(old, input.s("new_text") ?: "")); "Edited ${input.s("path")}" }
                 else -> throw IllegalArgumentException("old_text appears $n times; include more context")
             }
         }
         "file_delete" -> withContext(Dispatchers.IO) {
             val f = workspace.resolve(input.s("path")!!)
             if (f == workspace.root.canonicalFile) throw IllegalArgumentException("Won't delete the Claude Projects folder")
+            if (f.isFile) history.backup(f)
             if (f.deleteRecursively()) "Deleted ${input.s("path")}".also { projects.changed() } else "Nothing to delete"
         }
+        "file_edit_lines" -> withContext(Dispatchers.IO) {
+            val f = workspace.resolve(input.s("path")!!)
+            require(f.isFile) { "No such file: ${input.s("path")}" }
+            val lines = f.readText().split("\n").toMutableList()
+            val a = input.i("start_line") ?: throw IllegalArgumentException("start_line is required")
+            val b = input.i("end_line") ?: a
+            require(a in 1..lines.size + 1) { "start_line must be 1..${lines.size + 1}" }
+            require(b in (a - 1)..lines.size) { "end_line must be ${a - 1}..${lines.size}" }
+            val newText = input.s("new_text") ?: ""
+            history.backup(f)
+            repeat(b - a + 1) { lines.removeAt(a - 1) }
+            if (newText.isNotEmpty() || b < a) lines.addAll(a - 1, newText.split("\n"))
+            f.writeText(lines.joinToString("\n"))
+            val added = if (newText.isEmpty() && b >= a) 0 else newText.split("\n").size
+            "Replaced ${b - a + 1} line(s) at $a with $added line(s). File now has ${lines.size} lines."
+        }
+        "file_history" -> withContext(Dispatchers.IO) {
+            val f = workspace.resolve(input.s("path")!!)
+            history.versions(f).mapIndexed { i, v -> "${i + 1}: ${history.label(v)} (${v.length()} B)" }
+                .joinToString("\n").ifEmpty { "No saved versions yet." }
+        }
+        "file_diff" -> withContext(Dispatchers.IO) {
+            val f = workspace.resolve(input.s("path")!!)
+            val other = input.s("other_path")?.takeIf { it.isNotBlank() }
+            if (other != null) CodeTools.diffText(workspace.resolve(other).readText(), f.readText())
+            else CodeTools.diffText(version(f, input.i("version")).readText(), if (f.exists()) f.readText() else "")
+        }
+        "file_restore" -> withContext(Dispatchers.IO) {
+            val f = workspace.resolve(input.s("path")!!)
+            val v = version(f, input.i("version"))
+            history.restore(f, v)
+            "Restored ${input.s("path")} to the version from ${history.label(v)}"
+        }
+        "code_outline" -> withContext(Dispatchers.IO) {
+            val f = workspace.resolve(input.s("path")!!)
+            CodeTools.outline(f.name, f.readText())
+        }
+        "code_check" -> {
+            val f = workspace.resolve(input.s("path")!!)
+            checkCode(f.name, withContext(Dispatchers.IO) { f.readText() })
+        }
+        "file_download" -> withContext(Dispatchers.IO) {
+            val f = workspace.resolve(input.s("path")!!)
+            require(!f.isDirectory) { "path is a folder; give a file name" }
+            f.parentFile?.mkdirs(); history.backup(f)
+            DevUtils.download(input.s("url")!!, f, 25_000_000L).also { projects.changed() }
+        }
+        "file_unzip" -> withContext(Dispatchers.IO) {
+            val zip = workspace.resolve(input.s("path")!!)
+            require(zip.isFile) { "No such file: ${input.s("path")}" }
+            val dest = input.s("dest")?.takeIf { it.isNotBlank() }?.let { workspace.resolve(it) } ?: File(zip.parentFile, zip.nameWithoutExtension)
+            DevUtils.unzip(zip, dest).let { "Extracted $it files to ${projects.relative(dest)}" }.also { projects.changed() }
+        }
+        "dev_convert" -> DevUtils.convert(input.s("op")!!, input.s("text") ?: "")
         "file_search" -> withContext(Dispatchers.IO) { search(input.s("query")!!, input.s("path") ?: "") }
         "file_find" -> withContext(Dispatchers.IO) {
             val rx = globToRegex(input.s("pattern")!!)
             val hasSlash = input.s("pattern")!!.contains('/')
             val base = workspace.root.canonicalFile
-            base.walkTopDown().filter { it != base && !it.name.startsWith(".") }
+            base.walkTopDown().onEnter { it == base || !it.name.startsWith(".") }.filter { it != base && !it.name.startsWith(".") }
                 .map { projects.relative(it) to it }
                 .filter { (rel, f) -> rx.matches(if (hasSlash) rel else f.name) }
                 .take(300).joinToString("\n") { (rel, f) -> rel + if (f.isDirectory) "/" else "" }.ifEmpty { "No matches" }
@@ -260,6 +370,8 @@ class PhoneTools(
             if (to.isDirectory) to = File(to, from.name)
             require(!to.path.startsWith(from.path + File.separator)) { "Can't put a folder inside itself" }
             to.parentFile?.mkdirs()
+            if (to.isFile) history.backup(to)
+            if (from.isFile && name == "file_move") history.backup(from)
             from.copyRecursively(to, overwrite = true)
             if (name == "file_move") from.deleteRecursively()
             projects.changed()
@@ -301,7 +413,7 @@ class PhoneTools(
                 val f = workspace.resolve(path)
                 require(f.exists()) { "No such file: $path" }
                 if (f.isDirectory) { app.browseDir.value = f; app.openFile.value = null }
-                else { app.browseDir.value = f.parentFile; app.openFile.value = f }
+                else { app.browseDir.value = f.parentFile; app.openFile.value = f; app.openLine.value = input.i("line") }
                 tab = Tabs.FILES
             }
             app.tab.intValue = tab
@@ -421,7 +533,7 @@ class PhoneTools(
         val rx = runCatching { Regex(query, RegexOption.IGNORE_CASE) }.getOrElse { Regex(Regex.escape(query), RegexOption.IGNORE_CASE) }
         val base = workspace.resolve(path)
         val out = mutableListOf<String>()
-        for (f in base.walkTopDown()) {
+        for (f in base.walkTopDown().onEnter { it == base || !it.name.startsWith(".") }) {
             if (!f.isFile || f.length() > 1_000_000 || f.extension.lowercase() in BINARY || f.path.contains("/.")) continue
             runCatching {
                 f.useLines { lines -> lines.forEachIndexed { i, l ->
@@ -462,6 +574,9 @@ class PhoneTools(
               project_create, project_open and project_run, and the file_* tools to read and change files
               (paths are relative to Claude Projects, like my-app/index.html). Build real projects there, run
               them to check they work, and use show_user to show the result.
+            - Code tools: code_outline to find your way around a file, file_read with line ranges, file_edit or
+              file_edit_lines to change code, code_check after edits, file_diff/file_history/file_restore to review
+              or undo changes (a version is saved before every change), browser_screenshot to see a web page.
             - Phone control: open any app, read the screen, tap, type, swipe, scroll, press system buttons, send intents.
               Always call phone_read_screen after an action to check what happened before the next step.
             - VM Manager: isolated sandbox VMs with their own files, shell, snapshots and clones. Use them to build and test code safely.

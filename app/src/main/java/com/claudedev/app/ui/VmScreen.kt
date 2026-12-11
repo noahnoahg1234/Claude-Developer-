@@ -71,12 +71,14 @@ fun VmScreen() {
     if (showCreate) {
         var name by remember { mutableStateOf("vm${vms.size + 1}") }
         var image by remember { mutableStateOf("dev-sandbox") }
+        var createError by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showCreate = false },
             title = { Text("New VM") },
             text = {
                 Column {
-                    OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
+                    OutlinedTextField(name, { name = it; createError = "" }, label = { Text("Name") }, singleLine = true, isError = createError.isNotEmpty())
+                    if (createError.isNotEmpty()) Text(createError, color = C.Red)
                     Spacer(Modifier.height(8.dp))
                     Row(Modifier.horizontalScroll(rememberScrollState())) {
                         mgr.images.forEach { img ->
@@ -88,7 +90,8 @@ fun VmScreen() {
             confirmButton = {
                 TextButton(onClick = {
                     runCatching { mgr.create(name, image).also { mgr.start(it) } }
-                    showCreate = false
+                        .onSuccess { showCreate = false }
+                        .onFailure { createError = it.message ?: "Could not create the VM" }
                 }) { Text("Create") }
             },
             dismissButton = { TextButton(onClick = { showCreate = false }) { Text("Cancel") } },

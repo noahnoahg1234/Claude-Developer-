@@ -6,8 +6,16 @@ set -u
 PKG=com.claudedev.app
 APK=app/build/outputs/apk/debug/app-debug.apk
 mkdir -p shots
+# The emulator's own launcher sometimes shows "isn't responding"; tap Wait so it doesn't cover the app.
+dismiss_anr() {
+  adb shell uiautomator dump /sdcard/anr.xml >/dev/null 2>&1
+  if adb shell cat /sdcard/anr.xml | grep -q "isn't responding"; then
+    local b; b=$(adb shell cat /sdcard/anr.xml | grep -o 'text="Wait"[^>]*bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' | grep -o '\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]')
+    if [ -n "$b" ]; then local n; n=($(echo "$b" | tr -d '[]' | tr ',' ' ')); adb shell input tap $(( (n[0] + n[2]) / 2 )) $(( (n[1] + n[3]) / 2 )); echo "dismissed a system 'not responding' dialog"; sleep 1; fi
+  fi
+}
 shot() {
-  sleep "${2:-4}"; adb exec-out screencap -p > "shots/$1.png"
+  sleep "${2:-4}"; dismiss_anr; adb exec-out screencap -p > "shots/$1.png"
   echo "shot $1: $(stat -c %s shots/$1.png) bytes, app pid=$(adb shell pidof $PKG), top=$(adb shell dumpsys activity activities | grep -m1 -o 'topResumedActivity=[^ ]* [^ ]* [^ ]*')"
 }
 # Pass the whole am command as one string so the device shell keeps quoted extras intact.
@@ -45,12 +53,14 @@ adb shell ls -la "'/sdcard/Documents/Claude Projects'" "'/sdcard/Documents/Claud
 #    show "Connect code rejected". This proves the Claude SDK builds and sends requests on Android.
 start "--ei tab 0 --es run 'Hello Claude'"
 shot 2b-chat-api 12
+dismiss_anr
 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
 if adb shell cat /sdcard/ui.xml | grep -q "Connect code rejected"; then echo "API CHECK: PASS (got 401 handled)"; else echo "API CHECK: FAIL"; adb shell cat /sdcard/ui.xml | grep -o 'text="[^"]*"' | tail -15; fi
 
 start "--ei tab 1"; shot 3a-projects 5
 start "--ei tab 2 --es file welcome"; shot 3b-files 4
-start "--ei tab 2 --es file welcome/app.js"; shot 3c-file-editor 4
+start "--ei tab 2 --es file welcome/app.js"; shot 3c-code-view 4
+start "--ei tab 2 --es file welcome/index.html"; shot 3d-code-view-html 4
 start "--ei tab 4"; shot 3-vms
 start "--ei tab 5"; shot 4-minios 6
 start "--ei tab 3"; shot 6-browser 12

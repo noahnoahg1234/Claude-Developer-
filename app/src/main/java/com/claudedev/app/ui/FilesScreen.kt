@@ -41,7 +41,7 @@ import java.util.Locale
 
 private val IMAGE_EXT = setOf("png", "jpg", "jpeg", "gif", "webp", "bmp")
 private val RUNNABLE = setOf("html", "htm", "js", "sh")
-private const val MAX_EDIT_BYTES = 2_000_000L
+private const val MAX_EDIT_BYTES = 1_000_000L
 
 private data class Root(val label: String, val dir: File)
 
@@ -232,77 +232,43 @@ private fun FileRow(f: File, onClick: () -> Unit, onRun: (() -> Unit)?, onAsk: (
 @Composable
 private fun FileEditor(app: ClaudeDevApp, f: File, onClose: () -> Unit, onOutput: (String) -> Unit) {
     val ext = f.extension.lowercase()
-    val scope = rememberCoroutineScope()
-    var text by remember(f) { mutableStateOf<String?>(null) }
-    var saved by remember(f) { mutableStateOf("") }
-    var note by remember(f) { mutableStateOf("") }
     val image = remember(f) { if (ext in IMAGE_EXT) runCatching { BitmapFactory.decodeFile(f.path)?.asImageBitmap() }.getOrNull() else null }
+    // null = loading; Left = can't show as text (reason); Right = text
+    var content by remember(f) { mutableStateOf<Pair<String?, String?>?>(null) }
     LaunchedEffect(f) {
-        if (ext !in IMAGE_EXT) withContext(Dispatchers.IO) {
-            val t = when {
-                !f.exists() -> ""
-                f.length() > MAX_EDIT_BYTES -> null
+        if (ext in IMAGE_EXT) return@LaunchedEffect
+        content = withContext(Dispatchers.IO) {
+            when {
+                !f.exists() -> null to ""
+                f.length() > MAX_EDIT_BYTES -> "This file is too big to edit here (${sizeText(f.length())})." to null
                 else -> runCatching { f.readText() }.getOrNull()?.takeIf { s -> s.take(4000).none { it == '\u0000' } }
+                    ?.let { null to it } ?: ("Binary file (${sizeText(f.length())}); can't show it as text." to null)
             }
-            text = t ?: ""; saved = text ?: ""
-            if (t == null) note = "Binary or very large file (${sizeText(f.length())}); not shown."
         }
     }
-    val dirty = text != null && text != saved && note.isEmpty()
-    fun save() {
-        val t = text ?: return
-        scope.launch {
-            note = withContext(Dispatchers.IO) { runCatching { f.writeText(t); saved = t; app.projects.changed(); "" }.getOrElse { "Save failed: ${it.message}" } }
-        }
+    val text = content?.second
+    if (image == null && text != null) {
+        CodeEditor(app, f, text, onClose, onOutput)
+        return
     }
-    var confirmClose by remember { mutableStateOf(false) }
-    val close: () -> Unit = { if (dirty) { confirmClose = true } else { onClose() } }
-    BackHandler { close() }
-
+    BackHandler { onClose() }
     Column(Modifier.fillMaxSize().background(C.Bg)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = close) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+            IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
             Column(Modifier.weight(1f)) {
-                Text((if (dirty) "● " else "") + f.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(f.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(claudePath(app, f), style = Mono.copy(color = C.Muted, fontSize = 11.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (ext in RUNNABLE) IconButton(onClick = { save(); scope.launch { runForUser(app, f)?.let(onOutput) } }) {
-                Icon(Icons.Default.PlayArrow, "Run", tint = C.Green)
             }
             IconButton(onClick = { app.chatDraft.value = "Look at ${claudePath(app, f)} and "; app.tab.intValue = Tabs.CLAUDE }) {
                 Icon(Icons.Default.AutoAwesome, "Ask Claude", tint = C.Orange)
             }
-            IconButton(onClick = { save() }, enabled = dirty) { Icon(Icons.Default.Save, "Save") }
         }
-        if (note.isNotEmpty()) Text(note, color = C.Muted, modifier = Modifier.padding(12.dp))
         when {
             image != null -> Image(image, f.name, Modifier.fillMaxSize().padding(8.dp), contentScale = ContentScale.Fit)
-            text == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            note.isEmpty() -> {
-                val lines = text!!.count { it == '\n' } + 1
-                Row(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).background(C.Surface)) {
-                    Text((1..lines).joinToString("\n"), style = Mono.copy(color = C.Muted), modifier = Modifier.padding(start = 6.dp, end = 8.dp, top = 8.dp))
-                    BasicTextField(
-                        text!!, { text = it }, Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(top = 8.dp, end = 8.dp),
-                        textStyle = Mono, cursorBrush = SolidColor(C.Orange),
-                    )
-                }
-                Text("$lines lines • ${sizeText(text!!.length.toLong())}${if (dirty) " • unsaved" else ""}",
-                    color = C.Muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
-            }
+            content == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            else -> Text(content?.first ?: "", color = C.Muted, modifier = Modifier.padding(16.dp))
         }
     }
-    if (confirmClose) AlertDialog(
-        onDismissRequest = { confirmClose = false },
-        title = { Text("Save changes to ${f.name}?") },
-        confirmButton = { TextButton(onClick = { confirmClose = false; save(); onClose() }) { Text("Save") } },
-        dismissButton = {
-            Row {
-                TextButton(onClick = { confirmClose = false; onClose() }) { Text("Discard", color = C.Red) }
-                TextButton(onClick = { confirmClose = false }) { Text("Cancel") }
-            }
-        },
-    )
 }
 
 @Composable

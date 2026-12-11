@@ -8,6 +8,7 @@ import com.anthropic.errors.UnauthorizedException
 import com.anthropic.errors.RateLimitException
 import com.anthropic.models.beta.AnthropicBeta
 import com.anthropic.models.beta.messages.BetaBase64ImageSource
+import com.anthropic.models.beta.messages.BetaCacheControlEphemeral
 import com.anthropic.models.beta.messages.BetaContentBlockParam
 import com.anthropic.models.beta.messages.BetaWebFetchTool20260318
 import com.anthropic.models.beta.messages.BetaWebSearchTool20260318
@@ -86,7 +87,11 @@ class ClaudeAgent(
     /** One turn at a time: a stopped turn may still be finishing its HTTP call when the next message is sent. */
     private val turnLock = Mutex()
 
-    fun clear() = history.clear()
+    /** Tool-result messages that carry an image, oldest first, with a text-only copy of their results. */
+    private data class ImageMsg(val index: Int, val plain: List<Triple<String, String, Boolean>>)
+    private val imageMsgs = ArrayDeque<ImageMsg>()
+
+    fun clear() { history.clear(); imageMsgs.clear() }
     fun cancel() { cancelled = true }
     val turnCount: Int get() = history.size
 
@@ -108,6 +113,8 @@ class ClaudeAgent(
                     .system(systemPrompt)
                     .outputConfig(BetaOutputConfig.builder().effort(effort.api).build())
                     .messages(history)
+                    // Cache the tools, system prompt and conversation so each step only pays for what's new.
+                    .cacheControl(BetaCacheControlEphemeral.builder().build())
                 apiTools.forEach { builder.addTool(it) }
                 if (webTools) {
                     builder.addTool(BetaWebSearchTool20260318.builder().maxUses(5L).build())
@@ -172,6 +179,8 @@ class ClaudeAgent(
                 if (toolUses.isEmpty()) break
 
                 val results = mutableListOf<BetaContentBlockParam>()
+                val plain = mutableListOf<Triple<String, String, Boolean>>()
+                var hasImage = false
                 for (use in toolUses) {
                     @Suppress("UNCHECKED_CAST")
                     val input: Map<String, Any?> = try {
@@ -203,10 +212,13 @@ class ClaudeAgent(
                     else text
                     listener.onToolResult(use.name(), clipped + if (output.jpegBase64 != null) "\n[image attached]" else "", isError)
                     results += toolResult(use.id(), clipped, isError, output.jpegBase64)
+                    plain += Triple(use.id(), clipped, isError)
+                    if (output.jpegBase64 != null) hasImage = true
                 }
                 // All tool results go back in one user message.
                 history += BetaMessageParam.ofUserOfContentBlockParams(results)
                 pending = emptyList()
+                if (hasImage) pruneImages(history.size - 1, plain)
                 if (iterations >= maxIterations)
                     listener.onAssistantText("⚠ Stopped after $maxIterations steps. Send \"continue\" to keep going.")
             }
@@ -219,6 +231,19 @@ class ClaudeAgent(
                 }
                 listener.onStatus("")
             }
+        }
+    }
+
+    /**
+     * Screenshots are big: keep only the last [MAX_IMAGES] in the conversation and swap
+     * older ones for their text, so long phone-control sessions don't overflow or get slow.
+     */
+    private fun pruneImages(index: Int, plain: List<Triple<String, String, Boolean>>) {
+        imageMsgs.addLast(ImageMsg(index, plain))
+        while (imageMsgs.size > MAX_IMAGES) {
+            val old = imageMsgs.removeFirst()
+            if (old.index < history.size) history[old.index] = BetaMessageParam.ofUserOfContentBlockParams(
+                old.plain.map { (id, text, err) -> toolResult(id, "$text\n[older screenshot removed]", err, null) })
         }
     }
 
@@ -255,6 +280,7 @@ class ClaudeAgent(
     companion object {
         const val DEFAULT_MODEL = "claude-opus-5-5"
         const val MAX_RESULT_CHARS = 30_000
+        const val MAX_IMAGES = 3
         private val FALLBACK_MODELS = setOf("claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2")
         val MODELS = listOf("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2")
     }

@@ -50,6 +50,8 @@ class ClaudeDevApp : Application() {
     /** Folder and file open in the Files screen. */
     val browseDir = mutableStateOf<File?>(null)
     val openFile = mutableStateOf<File?>(null)
+    /** Line to jump to in the open file (set by Claude's show_user). */
+    val openLine = mutableStateOf<Int?>(null)
     /** Text to put in the chat box (e.g. from "Ask Claude" on a project). */
     val chatDraft = mutableStateOf("")
     /** App currently shown in the Mini OS window (null = terminal only). */

@@ -42,6 +42,14 @@ class ProjectStore(private val context: Context) {
 
     fun changed() { version.intValue++ }
 
+    /** Saved versions of files, kept before every change. */
+    val history by lazy { FileHistory(this) }
+
+    fun contains(f: File): Boolean {
+        val base = root.canonicalFile; val c = f.canonicalFile
+        return c == base || c.path.startsWith(base.path + File.separator)
+    }
+
     private fun publicDir() = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), FOLDER)
     private fun privateDir() = File(context.getExternalFilesDir(null) ?: context.filesDir, FOLDER)
 

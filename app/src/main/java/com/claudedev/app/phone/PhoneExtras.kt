@@ -138,7 +138,9 @@ class Workspace(context: Context, val projects: com.claudedev.app.projects.Proje
         val d = resolve(path)
         if (!d.exists()) return "No such folder: $path"
         if (d.isFile) return "${projects.relative(d)}  (${d.length()} B)"
-        return d.walkTopDown().maxDepth(4).drop(1).filter { !it.name.startsWith(".") }.take(400).joinToString("\n") {
+        // Hidden folders (.claude-history, .git …) are skipped entirely.
+        return d.walkTopDown().onEnter { it == d || !it.name.startsWith(".") }.maxDepth(4).drop(1)
+            .filter { !it.name.startsWith(".") }.take(400).joinToString("\n") {
             "${projects.relative(it)}${if (it.isDirectory) "/" else "  (${it.length()} B)"}"
         }.ifEmpty { "(empty)" }
     }

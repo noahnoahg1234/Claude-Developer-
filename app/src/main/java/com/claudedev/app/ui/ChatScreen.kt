@@ -22,6 +22,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -38,7 +39,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class Kind { USER, CLAUDE, TOOL, RESULT, ERROR, SYSTEM }
+enum class Kind { USER, CLAUDE, TOOL, RESULT, ERROR, SYSTEM, DIFF }
 data class ChatItem(val kind: Kind, val text: String)
 data class Approval(val tool: String, val input: Map<String, Any?>, val answer: CompletableDeferred<Boolean>)
 
@@ -94,7 +95,20 @@ class ChatViewModel : ViewModel() {
     private val listener = object : AgentListener {
         override fun onAssistantText(text: String) = ui { add(Kind.CLAUDE, text) }
         override fun onToolCall(name: String, input: Map<String, Any?>) = ui {
-            add(Kind.TOOL, "$name(${input.entries.joinToString(", ") { "${it.key}=${it.value.toString().take(80)}" }})")
+            val path = input["path"]?.toString() ?: ""
+            when (name) {
+                // Show code changes as a diff instead of a wall of arguments.
+                "file_edit" -> {
+                    add(Kind.TOOL, "file_edit($path)")
+                    add(Kind.DIFF, diffPreview(input["old_text"]?.toString() ?: "", input["new_text"]?.toString() ?: ""))
+                }
+                "file_edit_lines" -> {
+                    add(Kind.TOOL, "file_edit_lines($path, lines ${input["start_line"]}-${input["end_line"]})")
+                    add(Kind.DIFF, diffPreview("", input["new_text"]?.toString() ?: ""))
+                }
+                "file_write" -> add(Kind.TOOL, "file_write($path, ${(input["content"]?.toString() ?: "").lines().size} lines${if (input["append"] == true) ", append" else ""})")
+                else -> add(Kind.TOOL, "$name(${input.entries.joinToString(", ") { "${it.key}=${it.value.toString().take(80)}" }})")
+            }
         }
         override fun onToolResult(name: String, result: String, isError: Boolean) = ui {
             add(if (isError) Kind.ERROR else Kind.RESULT, result.lines().take(12).joinToString("\n") +
@@ -106,6 +120,11 @@ class ChatViewModel : ViewModel() {
             withContext(Dispatchers.Main) { approval.value = Approval(name, input, d) }
             return d.await()
         }
+    }
+
+    private fun diffPreview(old: String, new: String): String {
+        val lines = (if (old.isEmpty()) emptyList() else old.lines().map { "- $it" }) + new.lines().map { "+ $it" }
+        return lines.take(30).joinToString("\n") + if (lines.size > 30) "\n… ${lines.size - 30} more lines" else ""
     }
 
     private fun ui(block: () -> Unit) { viewModelScope.launch(Dispatchers.Main) { block() } }
@@ -285,6 +304,20 @@ fun ChatScreen(openTab: (Int) -> Unit, vm: ChatViewModel = viewModel()) {
 
 @Composable
 private fun ChatRow(item: ChatItem) {
+    if (item.kind == Kind.DIFF) {
+        Column(Modifier.fillMaxWidth().padding(start = 24.dp, top = 2.dp, bottom = 2.dp).background(C.Surface, RoundedCornerShape(6.dp)).padding(4.dp)) {
+            item.text.lines().forEach { l ->
+                val (bg, fg) = when {
+                    l.startsWith("+") -> androidx.compose.ui.graphics.Color(0x3332A852) to C.Green
+                    l.startsWith("-") -> androidx.compose.ui.graphics.Color(0x33E5675C) to C.Red
+                    else -> androidx.compose.ui.graphics.Color.Transparent to C.Muted
+                }
+                Text(l, style = Mono.copy(color = fg, fontSize = 12.sp), maxLines = 1, softWrap = false,
+                    modifier = Modifier.fillMaxWidth().background(bg).padding(horizontal = 4.dp))
+            }
+        }
+        return
+    }
     val (prefix, color) = when (item.kind) {
         Kind.USER -> "> " to C.Text
         Kind.CLAUDE -> "⏺ " to C.Text
@@ -292,6 +325,7 @@ private fun ChatRow(item: ChatItem) {
         Kind.RESULT -> "  ⎿ " to C.Muted
         Kind.ERROR -> "  ⎿ " to C.Red
         Kind.SYSTEM -> "" to C.Orange
+        Kind.DIFF -> "" to C.Muted
     }
     val bg = if (item.kind == Kind.USER) C.Surface else C.Bg
     SelectionContainer {
