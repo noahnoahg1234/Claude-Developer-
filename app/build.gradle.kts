@@ -12,8 +12,8 @@ android {
         applicationId = "com.claudedev.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "1.8.0"
+        versionCode = 12
+        versionName = "1.9.0"
     }
 
     // A fixed debug key, so each downloaded build installs over the last one.
@@ -83,4 +83,8 @@ dependencies {
 
     // Official Anthropic SDK (Claude API)
     implementation("com.anthropic:anthropic-java:3.21.0")
+
+    // File packer: .7z (LZMA2) and .tar
+    implementation("org.apache.commons:commons-compress:1.28.0")
+    implementation("org.tukaani:xz:1.12")
 }

@@ -16,7 +16,7 @@ New versions install over old ones and keep your projects. Older versions are on
 
 | Tab | What it does |
 |---|---|
-| **Claude** | Terminal-style chat with Claude and slash commands (`/help`, `/projects`, `/new`, `/run`, `/model`, `/effort`, `/mode`, `/vm`, `/os`, `/browse`, `/shell`, `/http`, `/apps`, `/screen`…). Claude runs a tool loop with 80 tools plus web search and web fetch, and **double-checks its work**: every code edit is syntax-checked automatically, and before Claude finishes a turn in which it changed files, it re-reads and tests its changes and fixes what it finds (Settings › Double-check for bugs, or `/check on|off`). Code changes Claude makes show up in the chat as coloured diffs. |
+| **Claude** | Terminal-style chat with Claude and slash commands (`/help`, `/projects`, `/new`, `/run`, `/model`, `/effort`, `/mode`, `/vm`, `/os`, `/browse`, `/shell`, `/http`, `/apps`, `/screen`…). Claude runs a tool loop with 88 tools plus web search and web fetch, and **double-checks its work**: every code edit is syntax-checked automatically, and before Claude finishes a turn in which it changed files, it re-reads and tests its changes and fixes what it finds (Settings › Double-check for bugs, or `/check on|off`). Code changes Claude makes show up in the chat as coloured diffs. |
 | **Projects** | Your projects, kept in **Documents/Claude Projects** on the phone. Create them from templates (web, JavaScript, shell, blank), run them, export them as .zip, or tap **Ask Claude**. |
 | **Files** | A file manager with a **code view and code editor** for Claude Projects and the Mini OS. The editor has syntax colours (JS/TS, Kotlin, Java, Python, shell, HTML, CSS, JSON, Markdown), line numbers, view and edit modes, undo/redo, find and replace, go to line, an outline, a syntax check, auto-indent, a row of code symbols above the keyboard, text size and line wrap, and **Versions**: every save and every change Claude makes keeps a copy you can compare (diff) and restore. It also shows images and runs .html/.js/.sh files. |
 | **Browser** | Tabbed web browser with a JS console. Claude can open pages (including your project pages), read them, click, fill forms and run JavaScript. |
@@ -28,7 +28,15 @@ New versions install over old ones and keep your projects. Older versions are on
 ### Claude Projects folder
 On first launch Claude Dev creates **Documents/Claude Projects** on your phone with a `welcome` project. Every project is a normal folder, so you can open it with any file manager or copy it to a computer over USB. Android 9 and older ask for storage permission first. On Android 11 and newer you can also allow **All files access** (Projects tab) so Claude can read files you copy into the folder with other apps. Exports go to `Claude Projects/Exports`.
 
-Claude's project tools: `project_list`, `project_create`, `project_open`, `project_run` (web pages open in the browser so Claude can test them), `project_export`, plus `file_read/write/edit/edit_lines/search/find/move/copy/delete`, `file_history/diff/restore` (undo any change), `code_outline`, `code_check` (syntax check), `file_download`, `file_unzip`, `browser_screenshot` (Claude sees the page it built), `dev_convert`, `show_user` (opens a screen, or a file at a line in the code editor) and `notify`.
+Claude's project tools: `project_list`, `project_create`, `project_open`, `project_run` (web pages open in the browser so Claude can test them), `project_export`, plus `file_read/write/edit/edit_lines/search/find/move/copy/delete`, `file_history/diff/restore` (undo any change), `code_outline`, `code_check` (syntax check), `file_download`, `file_unzip`, `file_info`, `file_hash`, `browser_screenshot` (Claude sees the page it built), `dev_convert`, `show_user` (opens a screen, or a file at a line in the code editor) and `notify`.
+
+### Internet Archive
+
+Claude can search **archive.org** and download from it: `ia_search` (keywords or the Archive's search syntax, filtered by type such as texts, movies, audio or software, sorted by relevance, downloads or date), `ia_item` (an item's details and file list; takes an identifier or an archive.org link) and `ia_download` (a file, a pattern like `*.pdf`, or everything; saved to `Claude Projects/Internet Archive/<item>` unless you say where). Every download is checked against the Archive's MD5, damaged files are deleted and reported, and lending-library files are skipped. Limit: 2 GB and 50 files per download.
+
+### File packer
+
+`pack_files` packs files and folders into **.zip**, **.7z** (LZMA2), **.tar**, **.tar.gz**, **.iso** (an ISO 9660 disc image with Joliet long names, which Windows, macOS and Linux open directly) or **.exe**: a Windows self-extractor that unpacks itself into a folder next to it when opened and can open a file afterwards (`run_after`). `archive_list` and `archive_extract` read all of those, plus `.gz` (and `file_unzip` now handles them too). Paths that would land outside the destination folder are refused.
 
 ### Android Emulator
 

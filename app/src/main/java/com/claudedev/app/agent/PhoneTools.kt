@@ -35,6 +35,7 @@ class PhoneTools(
     val workspace: Workspace,
 ) : ToolExecutor {
     private val projects get() = workspace.projects
+    private val files = FileTools(context, workspace)
 
     val specs: List<ToolSpec> = listOf(
         // --- Phone ---
@@ -215,7 +216,7 @@ class PhoneTools(
             mapOf("path" to str("Path")), listOf("path")),
         ToolSpec("file_download", "Download a file from the internet into Claude Projects (max 25 MB), e.g. a library or an image.",
             mapOf("url" to str("URL"), "path" to str("Where to save it, e.g. my-app/lib/chart.js")), listOf("url", "path")),
-        ToolSpec("file_unzip", "Extract a .zip in Claude Projects.", mapOf("path" to str("The .zip file"), "dest" to str("Folder to extract to, default next to the zip")), listOf("path")),
+        ToolSpec("file_unzip", "Extract a .zip (or .7z, .tar, .tar.gz, .iso) in Claude Projects.", mapOf("path" to str("The archive"), "dest" to str("Folder to extract to, default next to the zip")), listOf("path")),
         ToolSpec("memory_read", "Read your long-term memory: notes you saved about the user and their projects in past conversations. Check it at the start of new tasks.",
             emptyMap()),
         ToolSpec("memory_save", "Save a note to long-term memory so you remember it in future conversations (preferences, project facts). replace=true rewrites the whole memory.",
@@ -240,7 +241,7 @@ class PhoneTools(
             mapOf("method" to str("GET, POST, PUT, PATCH, DELETE"), "url" to str("URL"),
                 "headers" to mapOf("type" to "object", "description" to "Header map"), "body" to str("Request body")),
             listOf("method", "url")),
-    )
+    ) + files.specs
 
     private fun service(): PhoneControlService = PhoneControlService.instance
         ?: throw IllegalStateException("Phone control is off. Ask the user to enable 'Claude Dev' in Settings > Accessibility (Settings tab in the app has a shortcut).")
@@ -264,6 +265,7 @@ class PhoneTools(
         }
         "os_test" -> osTest(input)
         "emulator" -> emulatorTool(input)
+        in files.names -> ToolOutput(withContext(Dispatchers.IO) { files.run(name, input) }).also { if (name in CHANGES) noteChange(name, input) }
         else -> ToolOutput(text(name, input)).also { if (name in CHANGES) noteChange(name, input) }
     }
 
@@ -283,6 +285,9 @@ class PhoneTools(
             tool.startsWith("minios_") -> "Mini OS ${input.s("path")}"
             tool.startsWith("vm_") -> "VM ${input.s("vm")}: ${input.s("path")}"
             tool == "file_move" || tool == "file_copy" -> input.s("to")
+            tool == "pack_files" -> input.s("output")
+            tool == "ia_download" -> input.s("path") ?: "Internet Archive/${input.s("identifier")}"
+            tool == "archive_extract" -> input.s("dest") ?: input.s("path")
             else -> input.s("path")
         }
         if (what != null) changed += what
@@ -462,8 +467,8 @@ class PhoneTools(
         "file_unzip" -> withContext(Dispatchers.IO) {
             val zip = workspace.resolve(input.s("path")!!)
             require(zip.isFile) { "No such file: ${input.s("path")}" }
-            val dest = input.s("dest")?.takeIf { it.isNotBlank() }?.let { workspace.resolve(it) } ?: File(zip.parentFile, zip.nameWithoutExtension)
-            DevUtils.unzip(zip, dest).let { "Extracted $it files to ${projects.relative(dest)}" }.also { projects.changed() }
+            val dest = input.s("dest")?.takeIf { it.isNotBlank() }?.let { workspace.resolve(it) } ?: File(zip.parentFile, FileTools.stem(zip.name))
+            com.claudedev.app.packer.Packer.unpack(zip, dest).also { projects.changed() } + "\nIn ${projects.relative(dest)}"
         }
         "dev_convert" -> DevUtils.convert(input.s("op")!!, input.s("text") ?: "")
         "file_search" -> withContext(Dispatchers.IO) { search(input.s("query")!!, input.s("path") ?: "") }
@@ -852,6 +857,7 @@ class PhoneTools(
     companion object {
         /** Tools that change files; the agent double-checks them before finishing. */
         val CHANGES = setOf("app_config", "project_install", "file_write", "file_edit", "file_edit_lines", "file_restore", "file_move", "file_copy", "file_download", "file_unzip",
+            "ia_download", "pack_files", "archive_extract",
             "minios_write_file", "vm_write_file", "os_create", "os_configure", "os_add_app", "os_add_command", "os_remove")
         private val BINARY = setOf("png", "jpg", "jpeg", "gif", "webp", "zip", "apk", "pdf", "mp3", "mp4", "ttf", "woff", "woff2", "so", "jar")
 
@@ -913,6 +919,10 @@ class PhoneTools(
               font scale, offline) with an Android JavaScript bridge, take screenshots and read logcat. Check web apps
               on more than one device size. apk_info / apk_install handle real APK files on this phone.
             - Dev tools: HTTP requests, device info and a sandbox shell. Web search and web fetch for current information.
+            - Internet Archive: ia_search finds items on archive.org (books, software, films, audio), ia_item lists an
+              item's files and ia_download saves them into Claude Projects (MD5-checked). Only download what the user wants.
+            - Packing: pack_files makes .zip, .7z, .tar, .tar.gz, .iso or a Windows self-extracting .exe from files and
+              folders; archive_list and archive_extract read them. file_info and file_hash inspect files.
             - Long-term memory (memory_read / memory_save) and a task plan (todo_write). Notifications (notify).
               For multi-step tasks, write a plan with todo_write first and update it as you go.
             - Screenshots (phone_screenshot) when the accessibility tree isn't enough, notifications, clipboard, speech,

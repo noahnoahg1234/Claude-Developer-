@@ -132,6 +132,18 @@ tool("emulator", lambda t: "33.24" in t, action="js", code="document.getElementB
 tool("emulator", None, action="screenshot", shot="mcp-2-emulator")
 tool("emulator", lambda t: "split" in t, action="logs")
 
+# File packer: pack the project every way, then read the archives back.
+for ext in ["7z", "iso", "exe", "tar.gz", "zip"]:
+    tool("pack_files", lambda t: "Packed" in t and "Saved as dist/" in t, sources=["tip-splitter"], output=f"dist/tip-splitter.{ext}",
+         title="Tip Splitter", **({"run_after": "tip-splitter/index.html"} if ext == "exe" else {}))
+tool("archive_list", lambda t: "tip-splitter/app.js" in t, path="dist/tip-splitter.7z")
+tool("archive_list", lambda t: "tip-splitter/index.html" in t, path="dist/tip-splitter.iso")
+tool("archive_extract", lambda t: "Unpacked" in t, path="dist/tip-splitter.exe", dest="dist/from-exe")
+tool("archive_extract", lambda t: "Unpacked" in t, path="dist/tip-splitter.7z", dest="dist/from-7z")
+tool("file_info", lambda t: "Windows program" in t, path="dist/tip-splitter.exe")
+h = tool("file_hash", lambda t: "sha256" in t, path="tip-splitter/app.js")
+tool("file_hash", lambda t: "Matches" in t, path="dist/from-7z/tip-splitter/app.js", expected=(h or "").split()[1] if h and len(h.split()) > 1 else "")
+
 passed = sum(1 for _, ok, _ in results if ok)
 print(f"APP TEST: {passed}/{len(results)} steps passed")
 print("APP TEST: PASS" if passed == len(results) else "APP TEST: FAIL")

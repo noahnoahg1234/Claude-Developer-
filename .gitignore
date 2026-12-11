@@ -8,3 +8,5 @@ captures/
 *.apk
 *.aab
 app/src/main/assets/installer/
+app/src/main/assets/sfx/
+__pycache__/
