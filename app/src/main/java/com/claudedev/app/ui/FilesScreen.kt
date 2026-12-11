@@ -69,7 +69,13 @@ internal fun sizeText(b: Long) = when {
 }
 
 /** Runs a file for the user: web pages open in the Mini OS window, scripts return their output. */
-internal suspend fun runForUser(app: ClaudeDevApp, f: File): String? = when (f.extension.lowercase()) {
+internal suspend fun runForUser(app: ClaudeDevApp, file: File): String? {
+    // A script that sits next to index.html belongs to a web page: run the page.
+    val f = file.parentFile?.let { File(it, "index.html") }?.takeIf { file.extension.lowercase() == "js" && it.exists() } ?: file
+    return runFile(app, f)
+}
+
+private suspend fun runFile(app: ClaudeDevApp, f: File): String? = when (f.extension.lowercase()) {
     "html", "htm" -> {
         app.openApp.value = OpenApp(f, f.parentFile?.name ?: f.name)
         app.tab.intValue = Tabs.MINIOS

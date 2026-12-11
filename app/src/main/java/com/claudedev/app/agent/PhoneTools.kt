@@ -267,7 +267,7 @@ class PhoneTools(
         }
         "project_list" -> withContext(Dispatchers.IO) {
             projects.list().joinToString("\n") {
-                "${it.name}${if (it.name == projects.active.value) " (active)" else ""} — ${it.kind}, ${it.files} files, ${it.bytes / 1024} KB" +
+                "${it.name}${if (it.name == projects.active.value) " (active)" else ""} — ${it.kind}, ${it.files} files, ${if (it.bytes < 1024) "${it.bytes} B" else "${it.bytes / 1024} KB"}" +
                     if (it.description.isNotEmpty()) " — ${it.description}" else ""
             }.ifEmpty { "No projects yet. Create one with project_create." } + "\nFolder: ${projects.root.path}"
         }

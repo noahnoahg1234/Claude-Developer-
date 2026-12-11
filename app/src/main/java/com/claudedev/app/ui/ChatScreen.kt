@@ -75,7 +75,8 @@ class ChatViewModel : ViewModel() {
         if (text.isEmpty()) return
         if (busy.value) { queue.addLast(text); add(Kind.SYSTEM, "Queued: $text"); return }
         add(Kind.USER, text)
-        if (text.startsWith("/")) { command(text); return }
+        // Quick commands finish right away, so start the next queued message here.
+        if (text.startsWith("/")) { command(text); drain(); return }
         val a = agent() ?: run { add(Kind.ERROR, "Not connected. Add your Claude connect code in Settings (/connect)."); return }
         busy.value = true
         job = viewModelScope.launch {
