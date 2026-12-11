@@ -135,6 +135,12 @@ echo "===== INSTALLER FOLDER ====="
 adb shell ls -la "'/sdcard/Documents/Claude Dev Installer'" || true
 adb shell cat "'/sdcard/Documents/Claude Dev Installer/claude-dev.json'" | sed 's/"token": ".*"/"token": "(hidden)"/' || true
 if adb shell ls "'/sdcard/Documents/Claude Dev Installer/claude-dev-installer-windows-x64.exe'" >/dev/null 2>&1; then echo "INSTALLER CHECK: PASS"; else echo "INSTALLER CHECK: FAIL"; fi
+# Claude Code scenario over MCP: build a to-do app, run it, test it in the Android Emulator.
+start "--ei tab 8"; sleep 3
+echo "===== MCP SCENARIO ====="
+python3 .github/scripts/mcp_scenario.py "$MCP" ci-test-connection-code-0123456789 shots || echo "SCENARIO: FAIL (script error)"
+start "--ei tab 8"; shot 9d-mcp-todo-emulator 4
+start "--ei tab 3"; shot 9e-mcp-todo-browser 4
 start "--ei tab 7"; adb shell input swipe 540 1800 540 500 300; adb shell input swipe 540 1800 540 500 300; shot 8e-settings-installer 3
 
 echo "===== CRASHES ====="
