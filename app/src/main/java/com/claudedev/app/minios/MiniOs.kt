@@ -390,7 +390,7 @@ class MiniOs(context: Context) {
         }
     }
 
-    private suspend fun osctl(a: List<String>): R = when (a.firstOrNull()) {
+    private suspend fun osctl(a: List<String>): R { return when (a.firstOrNull()) {
         null, "list" -> R(builder.list().joinToString("\n") { if (it == current) "* $it (running)" else "  $it" }
             .ifEmpty { "No custom OSes yet. Make one: osctl create NAME" })
         "create" -> R(builder.create(a.getOrNull(1) ?: return R("usage: osctl create NAME [desktop|phone]", false),
@@ -408,7 +408,7 @@ class MiniOs(context: Context) {
             R(builder.delete(os))
         }
         else -> R("usage: osctl list|create NAME [desktop|phone]|boot NAME|shutdown|info [NAME]|home [NAME]|delete NAME", false)
-    }
+    } }
 
     /** Runs a command the booted OS defines: JS with args/stdin/OS, or a shell script with $1..$9 and $@. */
     private suspend fun runOsCommand(f: File, lang: String, args: List<String>, stdin: String?): R {
