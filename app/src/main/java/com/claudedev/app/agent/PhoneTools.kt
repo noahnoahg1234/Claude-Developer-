@@ -64,7 +64,7 @@ class PhoneTools(
         ToolSpec("vm_control", "Control a VM: start, stop, delete, snapshot, restore, clone, snapshots.",
             mapOf("vm" to str("VM name or id"), "action" to enumOf("Action", "start", "stop", "delete", "snapshot", "restore", "clone", "snapshots"),
                 "arg" to str("Snapshot label for snapshot/restore, or new name for clone")), listOf("vm", "action"), sensitive = true),
-        ToolSpec("vm_exec", "Run a shell command inside a running VM (cwd persists between calls via cd).",
+        ToolSpec("vm_exec", "Run a shell command inside a running VM. VM paths (/home, /projects, /tmp, /bin, /etc) map to the VM's own folders; cwd persists between calls via cd.",
             mapOf("vm" to str("VM name or id"), "command" to str("Command")), listOf("vm", "command")),
         ToolSpec("vm_write_file", "Write a file inside a VM (paths are VM paths like /projects/app.sh).",
             mapOf("vm" to str("VM"), "path" to str("Path"), "content" to str("File content")), listOf("vm", "path", "content")),
@@ -250,7 +250,7 @@ class PhoneTools(
         "shell" -> DevUtils.shell(context, input.s("command")!!)
 
         "vm_list" -> vms.vms.value.joinToString("\n") {
-            "${it.name} [${it.id}] ${if (it.running) "RUNNING" else "stopped"} image=${it.image} cwd=${it.cwd} disk=${vms.diskUsage(it) / 1024}KB"
+            "${it.name} [${it.id}] ${if (it.running) "RUNNING" else "stopped"} image=${it.image} cwd=${it.cwd} disk=${vms.sizeLabel(it)}"
         }.ifEmpty { "No VMs. Create one with vm_create." }
         "vm_create" -> vms.create(input.s("name")!!, input.s("image") ?: "dev-sandbox").let { vms.start(it); "Created and started ${it.name} (${it.id})" }
         "vm_control" -> {

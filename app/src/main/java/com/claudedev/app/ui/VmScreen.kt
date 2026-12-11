@@ -50,7 +50,7 @@ fun VmScreen() {
                             Spacer(Modifier.width(8.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(vm.name, fontWeight = FontWeight.Bold)
-                                Text("${vm.image} • ${if (vm.running) "running" else "stopped"} • ${mgr.diskUsage(vm) / 1024} KB • ${mgr.snapshots(vm).size} snapshots",
+                                Text("${vm.image} • ${if (vm.running) "running" else "stopped"} • ${mgr.sizeLabel(vm)} • ${mgr.snapshots(vm).size} snapshots",
                                     style = Mono.copy(color = C.Muted))
                             }
                         }

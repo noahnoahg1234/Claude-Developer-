@@ -43,6 +43,10 @@ class VmManager(context: Context) {
 
     init { load() }
 
+    companion object {
+        private val VM_PATH = Regex("""(^|[\s=:'"(<>|;&])/(home|tmp|projects|bin|etc)(?=/|\s|$|['")|;&<>])""")
+    }
+
     val images = listOf("toybox-shell", "dev-sandbox", "web-server", "blank")
 
     fun rootOf(vm: Vm) = File(base, vm.id)
@@ -144,7 +148,7 @@ class VmManager(context: Context) {
         }
         val root = rootOf(vm).canonicalFile
         val workDir = runCatching { resolve(vm, vm.cwd) }.getOrDefault(root)
-        val pb = ProcessBuilder("/system/bin/sh", "-c", command)
+        val pb = ProcessBuilder("/system/bin/sh", "-c", toRealPaths(command, root))
             .directory(workDir)
             .redirectErrorStream(true)
         pb.environment().apply {
@@ -173,6 +177,16 @@ class VmManager(context: Context) {
     }
 
     /** Emits fresh copies so the UI sees in-place changes (running, cwd). */
+    /**
+     * Rewrites VM paths in a command (e.g. "/projects/a.sh") to the VM's real folder, so
+     * commands see the VM's file system instead of the phone's root. System paths such as
+     * /system/bin are left alone.
+     */
+    internal fun toRealPaths(command: String, root: File): String =
+        VM_PATH.replace(command) { m -> m.groupValues[1] + root.path + "/" + m.groupValues[2] }
+
+    fun sizeLabel(vm: Vm): String = diskUsage(vm).let { if (it < 1024) "$it B" else "${it / 1024} KB" }
+
     private fun refresh() { _vms.value = _vms.value.map { it.copy() } }
 
     private fun save() {
