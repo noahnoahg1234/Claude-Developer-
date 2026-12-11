@@ -101,7 +101,8 @@ fun ClaudeCodeSetup() {
     Text("1. Install Termux, a free terminal app, from F-Droid (the Play Store version is out of date).", fontSize = 13.sp)
     TextButton(onClick = { openTermux(ctx) }) { Text(if (termux) "✓ Termux is installed — open it" else "Get Termux") }
     Text("2. Tap Copy, open Termux, then long-press in Termux, tap Paste and press Enter. " +
-        "It installs Claude Code, connects it to Claude Dev and starts it. It takes a few minutes; answer Y if it asks.", fontSize = 13.sp)
+        "Claude Code has no Android version, so it sets up a small Debian Linux inside Termux, installs Claude Code there, connects it to Claude Dev and starts it. " +
+        "It downloads a few hundred MB and takes several minutes; answer Y if it asks.", fontSize = 13.sp)
     Row {
         Button(onClick = { copy(ctx, McpServer.termuxSetup(s.mcpPort, token), "setup command") }) { Text("Copy setup command") }
         Spacer(Modifier.width(8.dp))
@@ -109,16 +110,18 @@ fun ClaudeCodeSetup() {
     }
     Text("3. Claude Code shows a link to log in. Tap it, sign in with your Claude account, copy the code it gives you, and paste it back into Termux.",
         fontSize = 13.sp)
-    Text("4. Ask, e.g. \"use claude-dev to make a todo app in my projects and test it\". Next time just open Termux and type claude.", fontSize = 13.sp)
+    Text("4. Ask, e.g. \"use claude-dev to make a todo app in my projects and test it\". Next time, open Termux and run the start command below.", fontSize = 13.sp)
+    CommandBox("Start Claude Code again later (in Termux)", McpServer.TERMUX_START)
     Text("Keep this switch on while you use Claude Code. Claude Code asks before each Claude Dev action unless you allow it.",
         color = C.Muted, fontSize = 12.sp)
     TextButton(onClick = { showSteps = !showSteps }) { Text(if (showSteps) "Hide separate commands" else "Show separate commands") }
     if (showSteps) {
-        CommandBox("Install Claude Code", "pkg update -y && pkg install -y nodejs && npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code")
-        CommandBox("Add Claude Dev to Claude Code", McpServer.addCommand("127.0.0.1", s.mcpPort, token))
-        CommandBox("Start Claude Code", "claude")
+        CommandBox("1. In Termux: install Debian and open it", "pkg install -y proot-distro && proot-distro install debian && proot-distro login debian")
+        CommandBox("2. In Debian: install Claude Code", "apt-get update && apt-get install -y curl && curl -fsSL https://claude.ai/install.sh | bash && export PATH=\$HOME/.local/bin:\$PATH")
+        CommandBox("3. In Debian: add Claude Dev", McpServer.addCommand("127.0.0.1", s.mcpPort, token))
+        CommandBox("4. In Debian: start Claude Code", "claude")
     }
-    Text("Claude Code doesn't officially support Android. If it won't install in Termux, run it on a computer and connect over Wi-Fi (below).",
+    Text("If it still won't run on your phone, run Claude Code on a computer and connect over Wi-Fi (below).",
         color = C.Muted, fontSize = 12.sp)
 
     Spacer(Modifier.height(10.dp))

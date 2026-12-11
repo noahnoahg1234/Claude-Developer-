@@ -303,12 +303,23 @@ class McpServer(
             "claude mcp add --scope user --transport http claude-dev http://$host:$port/mcp --header \"Authorization: Bearer $token\""
 
         /**
-         * One line to paste into Termux on the phone: installs Node.js and Claude Code (skipped if
-         * already there), replaces any old Claude Dev entry, then starts Claude Code so you can log in.
+         * One line to paste into Termux on the phone. Claude Code has no Android build, so this
+         * installs a small Debian inside Termux (proot-distro), installs Claude Code there with
+         * Anthropic's installer, replaces any old Claude Dev entry, then starts Claude Code for login.
+         * Debian shares the phone's network, so 127.0.0.1 still reaches Claude Dev.
          */
-        fun termuxSetup(port: Int, token: String) =
-            "pkg update -y && pkg install -y nodejs && (command -v claude >/dev/null || npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code) && " +
-                "(claude mcp remove --scope user claude-dev >/dev/null 2>&1; true) && ${addCommand("127.0.0.1", port, token)} && claude"
+        fun termuxSetup(port: Int, token: String): String {
+            val inside = "apt-get update && apt-get install -y curl ca-certificates && " +
+                "(test -x \$HOME/.local/bin/claude || curl -fsSL https://claude.ai/install.sh | bash) && " +
+                "export PATH=\$HOME/.local/bin:\$PATH && " +
+                "(claude mcp remove --scope user claude-dev >/dev/null 2>&1; true) && " +
+                "${addCommand("127.0.0.1", port, token)} && claude"
+            return "pkg update -y && pkg install -y proot-distro && (proot-distro install debian || true) && " +
+                "proot-distro login debian -- bash -c '$inside'"
+        }
+
+        /** Starts Claude Code again later, from Termux. */
+        const val TERMUX_START = "proot-distro login debian -- bash -c '\$HOME/.local/bin/claude'"
 
         fun toJson(v: Any?): Any = when (v) {
             null -> JSONObject.NULL
