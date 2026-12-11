@@ -136,7 +136,11 @@ class AndroidEmulator(private val context: Context, private val projects: Projec
     // ---- What Claude and the screen call ----
 
     suspend fun start(deviceId: String?, land: Boolean?, scale: Float?, off: Boolean?): String = withContext(Dispatchers.Main) {
-        deviceId?.let { id -> device.value = DEVICES.firstOrNull { it.id == id || it.name.equals(id, true) } ?: throw IllegalArgumentException("No device $id. Devices: ${DEVICES.joinToString { it.id }}") }
+        deviceId?.let { id ->
+            device.value = DEVICES.firstOrNull { it.id == id || it.name.equals(id, true) } ?: throw IllegalArgumentException("No device $id. Devices: ${DEVICES.joinToString { it.id }}")
+            // A newly chosen device starts like a fresh one: upright, normal font size, online.
+            landscape.value = false; fontScale.value = 1f; offline.value = false
+        }
         land?.let { landscape.value = it }
         scale?.let { fontScale.value = it.coerceIn(0.5f, 2f) }
         off?.let { offline.value = it }
