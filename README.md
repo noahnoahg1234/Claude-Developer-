@@ -20,6 +20,10 @@ On first launch Claude Dev creates **Documents/Claude Projects** on your phone w
 
 Claude's project tools: `project_list`, `project_create`, `project_open`, `project_run` (web pages open in the browser so Claude can test them), `project_export`, plus `file_read/write/edit/edit_lines/search/find/move/copy/delete`, `file_history/diff/restore` (undo any change), `code_outline`, `code_check` (syntax check), `file_download`, `file_unzip`, `browser_screenshot` (Claude sees the page it built), `dev_convert`, `show_user` (opens a screen, or a file at a line in the code editor) and `notify`.
 
+### Humanize coding
+
+Turn on **Settings › Humanize coding** (or `/humanize on`) and Claude writes code that reads like a person on your team wrote it: it matches the project's existing style, keeps comments few and useful, uses plain names, and leaves out emoji, banners, "Step 1" narration and buzzwords. After each edit a style check points out anything that still reads as machine-written so Claude can clean it up. It only changes style: the code is still tested and double-checked, and Claude never adds fake mistakes.
+
 ### App configs
 
 Every project can have an **app config** (`app.json`): name, version, icon, description, the entry file to run, the runner (auto, browser, js, shell), arguments, environment variables, free-form settings, a "check code before each run" switch, and a window size for when it's installed as an app. Edit it from **Projects › Config**, with `/config NAME key=value`, or let Claude use `app_config`. Running a project applies it: web pages read `window.APP_CONFIG` from the generated `app.config.js`, JavaScript gets `APP_CONFIG` and `args`, and shell scripts get the env vars plus `APP_NAME`, `APP_VERSION` and `APP_CONFIG`. `project_install` puts a web project into the Mini OS or onto an OS Creator desktop with its icon, name and window size.

@@ -76,6 +76,7 @@ fun SettingsScreen(onDisconnected: () -> Unit) {
     var effort by remember { mutableStateOf(s.effort) }
     var ask by remember { mutableStateOf(s.askBeforeActions) }
     var doubleCheck by remember { mutableStateOf(s.doubleCheck) }
+    var humanize by remember { mutableStateOf(s.humanize) }
     var newCode by remember { mutableStateOf("") }
     var showCode by remember { mutableStateOf(false) }
     var codeNote by remember { mutableStateOf("") }
@@ -141,6 +142,14 @@ fun SettingsScreen(onDisconnected: () -> Unit) {
                     Text("Before finishing, Claude re-reads and tests everything it changed, and fixes what it finds.", color = C.Muted, fontSize = 12.sp)
                 }
                 Switch(doubleCheck, { doubleCheck = it; s.doubleCheck = it })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Humanize coding")
+                    Text("Claude writes code that reads like a person wrote it: your project's style, few but useful comments, plain names, no emoji or filler.",
+                        color = C.Muted, fontSize = 12.sp)
+                }
+                Switch(humanize, { humanize = it; s.humanize = it; app.tools.humanize = it })
             }
         }
 

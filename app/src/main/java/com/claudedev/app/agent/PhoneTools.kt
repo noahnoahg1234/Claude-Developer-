@@ -277,8 +277,14 @@ class PhoneTools(
     private suspend fun autoCheck(f: File): String {
         if (!f.isFile || f.length() > 1_000_000) return ""
         val r = runCatching { checkCode(f.name, withContext(Dispatchers.IO) { f.readText() }) }.getOrElse { return "" }
-        if (r.startsWith("Can't check") || r.startsWith("Uses ES modules")) return ""
-        return if (r.startsWith("OK")) "\nAuto-check: $r" else "\n⚠ Auto-check found a problem: $r\nFix it before moving on."
+        if (r.startsWith("Can't check") || r.startsWith("Uses ES modules")) {
+            if (!humanize) return ""
+            val style = withContext(Dispatchers.IO) { CodeTools.styleReport(f.name, f.readText()) }
+            return if (style.isEmpty()) "" else "\nStyle (humanize coding): " + style.joinToString("; ")
+        }
+        val style = if (humanize) withContext(Dispatchers.IO) { CodeTools.styleReport(f.name, f.readText()) } else emptyList()
+        val styleLine = if (style.isEmpty()) "" else "\nStyle (humanize coding): " + style.joinToString("; ")
+        return (if (r.startsWith("OK")) "\nAuto-check: $r" else "\n⚠ Auto-check found a problem: $r\nFix it before moving on.") + styleLine
     }
 
     private val history get() = projects.history
@@ -780,8 +786,12 @@ class PhoneTools(
         return out.joinToString("\n").ifEmpty { "No matches" }
     }
 
+    /** Humanize coding (Settings): natural, hand-written style, and a style check after each edit. */
+    @Volatile var humanize = false
+
     fun systemPrompt(): String = SYSTEM_PROMPT + "\nThe Claude Projects folder on this phone is ${projects.root.path}" +
-        (if (projects.isShared) " (the user can see it in Documents/Claude Projects)." else ".")
+        (if (projects.isShared) " (the user can see it in Documents/Claude Projects)." else ".") +
+        (if (humanize) "\n\n" + HUMANIZE_PROMPT else "")
 
     companion object {
         /** Tools that change files; the agent double-checks them before finishing. */
@@ -804,6 +814,21 @@ class PhoneTools(
             }
             return Regex(sb.toString(), RegexOption.IGNORE_CASE)
         }
+
+        val HUMANIZE_PROMPT = """
+            Humanize coding is ON. Write code the way an experienced developer on this project would write it by hand:
+            - Read the nearby code first and match its style: naming, formatting, quotes, indentation, file layout, comment habits.
+            - Comment only where the reason isn't obvious from the code. Short, plain comments. No comments that restate the
+              code, no "Step 1:" narration, no section banners, no docstrings on small obvious functions.
+            - Plain, specific names (rows, total, user) rather than long generic ones (processedDataResultList).
+            - Straightforward code over clever or over-engineered code; don't add layers, options or defensive checks for
+              cases that can't happen. Small, focused changes; leave unrelated code alone.
+            - No emoji or decorative characters in code, logs or commit messages; no buzzwords like robust, comprehensive,
+              enhanced, seamless or leverage. UI text and error messages short and natural.
+            - Fix anything the "Style (humanize coding)" line of a tool result points out.
+            This is about style only. The code must still be correct and tested, and you still double-check it. Never add
+            deliberate mistakes, typos or bugs to make code look human.
+        """.trimIndent()
 
         val SYSTEM_PROMPT = """
             You are Claude, running inside Claude Dev, a developer app for Android phones.

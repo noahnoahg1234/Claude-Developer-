@@ -63,7 +63,8 @@ class ChatViewModel : ViewModel() {
         }
         return agent!!.apply {
             model = s.model; effort = s.effort; askBeforeSensitive = s.askBeforeActions
-            reviewPrompt = if (s.doubleCheck) ({ app.tools.takeChanges().takeIf { it.isNotEmpty() }?.let { reviewMessage(it) } }) else null
+            app.tools.humanize = s.humanize
+            reviewPrompt = if (s.doubleCheck) ({ app.tools.takeChanges().takeIf { it.isNotEmpty() }?.let { reviewMessage(it, s.humanize) } }) else null
         }
     }
 
@@ -184,6 +185,11 @@ class ChatViewModel : ViewModel() {
                     app.tools.execute("app_config", mapOf<String, Any?>("project" to project) + changes).text
                 }
             }
+            "/humanize" -> when (arg) {
+                "on" -> { s.humanize = true; add(Kind.SYSTEM, "Humanize coding on: Claude writes code in a natural, hand-written style that matches your project.") }
+                "off" -> { s.humanize = false; add(Kind.SYSTEM, "Humanize coding off.") }
+                else -> add(Kind.SYSTEM, "Humanize coding: ${if (s.humanize) "on" else "off"}. Use /humanize on|off")
+            }
             "/check" -> when (arg) {
                 "on" -> { s.doubleCheck = true; add(Kind.SYSTEM, "Double-check on: Claude reviews and tests its changes for bugs before finishing.") }
                 "off" -> { s.doubleCheck = false; add(Kind.SYSTEM, "Double-check off.") }
@@ -196,7 +202,7 @@ class ChatViewModel : ViewModel() {
                 else -> add(Kind.SYSTEM, "Mode: ${if (s.askBeforeActions) "ask" else "auto"}. Use /mode ask|auto")
             }
             "/tools" -> add(Kind.SYSTEM, app.tools.specs.joinToString("\n") { "• ${it.name}${if (it.sensitive) " *" else ""}" } + "\n(* asks first in ask mode)")
-            "/status" -> add(Kind.SYSTEM, "Connected: ${s.isConnected}\nModel: ${s.model}\nEffort: ${s.effort}\nMode: ${if (s.askBeforeActions) "ask" else "auto"}\nPhone control: ${if (PhoneControlService.isEnabled) "on" else "off"}\nVMs: ${app.vms.vms.value.size}\nTurns: ${agent?.turnCount ?: 0}")
+            "/status" -> add(Kind.SYSTEM, "Connected: ${s.isConnected}\nModel: ${s.model}\nEffort: ${s.effort}\nMode: ${if (s.askBeforeActions) "ask" else "auto"}\nPhone control: ${if (PhoneControlService.isEnabled) "on" else "off"}\nVMs: ${app.vms.vms.value.size}\nDouble-check: ${if (s.doubleCheck) "on" else "off"}\nHumanize coding: ${if (s.humanize) "on" else "off"}\nTurns: ${agent?.turnCount ?: 0}")
             "/apps" -> run { app.appControl.listApps(arg).joinToString("\n") { "${it.label} — ${it.packageName}" } }
             "/open" -> run { withContext(Dispatchers.Main) { app.appControl.launch(arg) } }
             "/screen" -> run { PhoneControlService.instance?.dumpScreen() ?: "Phone control is off (Settings > Accessibility > Claude Dev)." }
@@ -233,14 +239,14 @@ class ChatViewModel : ViewModel() {
 
     companion object {
         /** The automatic double-check request sent to Claude when a turn changed files. */
-        fun reviewMessage(changes: List<String>): String = """
+        fun reviewMessage(changes: List<String>, humanize: Boolean = false): String = """
             [Automatic double-check from Claude Dev, not typed by the user]
             You changed: ${changes.take(30).joinToString(", ")}${if (changes.size > 30) " and ${changes.size - 30} more" else ""}.
             Before you finish, double-check your work for bugs:
             1. Re-read what you changed and look for logic errors, typos, wrong names or paths, missing pieces and unhandled edge cases.
             2. Run code_check on changed code, and actually run or test what you built (project_run, browser_read, browser_screenshot,
                os_test, minios, vm_exec) instead of assuming it works.
-            3. Fix anything you find and test it again.
+            3. Fix anything you find and test it again.${if (humanize) "\n            4. Humanize coding is on: make sure the code reads as hand-written and matches the project's style (see the rules)." else ""}
             Then give the user a short final summary: what you checked, and what you fixed (if everything was already right, say so in one line).
         """.trimIndent()
 
@@ -256,6 +262,7 @@ class ChatViewModel : ViewModel() {
               /model [id]    /effort low|medium|high|xhigh|max
               /mode ask|auto (ask before phone actions)
               /check on|off  double-check changes for bugs
+              /humanize on|off  code that reads as hand-written
               /connect       connect code & settings
             Projects (Documents/Claude Projects)
               /projects   /project NAME (set active)   /files [PATH]

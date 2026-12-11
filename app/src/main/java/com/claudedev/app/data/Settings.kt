@@ -30,6 +30,11 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("double_check", true)
         set(v) = prefs.edit().putBoolean("double_check", v).apply()
 
+    /** Humanize coding: Claude writes code in a natural, hand-written style that matches the project. */
+    var humanize: Boolean
+        get() = prefs.getBoolean("humanize", false)
+        set(v) = prefs.edit().putBoolean("humanize", v).apply()
+
     val isConnected: Boolean get() = connectCode.isNotBlank()
 
     companion object {

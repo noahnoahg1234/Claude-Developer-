@@ -208,4 +208,37 @@ object CodeTools {
         }
         return stack.lastOrNull()?.let { "Line ${it.second}: '${it.first}' is never closed." } ?: "OK: brackets are balanced"
     }
+
+    /**
+     * Humanize coding: things in code that read as machine-written rather than hand-written.
+     * Returns one line per finding (empty = looks natural).
+     */
+    fun styleReport(name: String, text: String): List<String> {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        val marker = when (ext) {
+            "py", "sh", "bash", "rb", "yaml", "yml", "toml" -> "#"
+            "html", "htm", "xml", "md", "json", "txt", "" -> return emptyList()
+            "css" -> "/*"
+            else -> "//"
+        }
+        val lines = text.lines()
+        val out = mutableListOf<String>()
+        val comments = lines.withIndex().filter { (_, l) -> l.trimStart().let { it.startsWith(marker) || (marker == "//" && (it.startsWith("/*") || it.startsWith("* "))) } }
+        val code = lines.count { it.isNotBlank() }
+        if (code >= 15 && comments.size * 100 / code > 30)
+            out += "${comments.size} of $code lines are comments — keep only the ones that explain why"
+        fun at(i: Int) = "line ${i + 1}"
+        comments.firstOrNull { (_, l) -> Regex("""[=\-*#~_]{8,}""").containsMatchIn(l) }?.let { out += "${at(it.index)}: decorative banner comment" }
+        comments.firstOrNull { (_, l) -> Regex("""(?i)\bstep\s*\d+\s*[:.)]""").containsMatchIn(l) }?.let { out += "${at(it.index)}: 'Step N' narration comment" }
+        comments.firstOrNull { (_, l) -> Regex("""(?i)^\W*(this (function|method|class|code|block|line)|here we|now we|we (now|then)|the following)\b""").containsMatchIn(l.trimStart('/', '#', '*', ' ')) }
+            ?.let { out += "${at(it.index)}: comment narrates the code (\"${it.value.trim().take(50)}\")" }
+        lines.withIndex().firstOrNull { (_, l) -> l.any { c -> c.code in 0x2600..0x27BF } || l.codePoints().anyMatch { it in 0x1F300..0x1FAFF } }
+            ?.takeIf { ext !in setOf("html", "htm") }?.let { out += "${at(it.index)}: emoji in code" }
+        val buzz = Regex("""(?i)\b(robust|comprehensive|enhanced|seamless(ly)?|leverag(e|ing)|utiliz(e|ing))\b""")
+        comments.firstOrNull { (_, l) -> buzz.containsMatchIn(l) }
+            ?.let { out += "${at(it.index)}: buzzword in a comment (\"${buzz.find(it.value)!!.value}\")" }
+        val longNames = Regex("""\b[a-z]+(?:[A-Z][a-z0-9]+){4,}\b""").findAll(text).map { it.value }.distinct().take(3).toList()
+        if (longNames.isNotEmpty()) out += "very long names: ${longNames.joinToString()}"
+        return out
+    }
 }
