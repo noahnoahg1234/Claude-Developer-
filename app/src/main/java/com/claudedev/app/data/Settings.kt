@@ -25,6 +25,11 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("ask_before_actions", true)
         set(v) = prefs.edit().putBoolean("ask_before_actions", v).apply()
 
+    /** Before finishing, Claude reviews and tests everything it changed for bugs. */
+    var doubleCheck: Boolean
+        get() = prefs.getBoolean("double_check", true)
+        set(v) = prefs.edit().putBoolean("double_check", v).apply()
+
     val isConnected: Boolean get() = connectCode.isNotBlank()
 
     companion object {

@@ -86,6 +86,10 @@ echo "after typing: $(adb shell cat /sdcard/ui.xml | grep -o 'text="Ln [^"]*"')"
 shot 3e-code-editing 1
 start "--ei tab 4"; shot 3-vms
 start "--ei tab 5"; shot 4-minios 6
+# OS Creator: make an OS, boot it, and show its desktop in the Mini OS window.
+start "--ei tab 0 --es run '/osc create NovaOS desktop;;/os osctl info NovaOS;;/osc boot NovaOS;;/os hello world;;/os rocket'"
+shot 4b-os-chat 10
+start "--ei tab 5"; shot 4c-os-desktop 6
 start "--ei tab 3"; shot 6-browser 12
 start "--ei tab 6"; shot 7-devtools
 start "--ei tab 7"; shot 8-settings 6

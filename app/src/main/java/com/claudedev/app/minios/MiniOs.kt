@@ -2,6 +2,8 @@ package com.claudedev.app.minios
 
 import android.content.Context
 import android.os.Build
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -41,6 +43,17 @@ class MiniOs(context: Context) {
     private val processes = linkedMapOf<Int, String>()
     private var nextPid = 100
     private val bootTime = System.currentTimeMillis()
+    /** Nesting depth of scripts and OS commands, so a script that runs itself can't loop forever. */
+    private var depth = 0
+
+    /** OS Creator: custom operating systems that run on top of this shell. */
+    val builder = OsBuilder(root, assets, BUILTINS)
+    /** The custom OS that is booted, or null for the stock Mini OS. */
+    private val currentState = androidx.compose.runtime.mutableStateOf(
+        File(root, "etc/os-current").takeIf { it.isFile }?.readText()?.trim()?.takeIf { it.isNotEmpty() && builder.exists(it) })
+    var current: String?
+        get() = currentState.value
+        private set(v) { currentState.value = v }
 
     init {
         listOf("home", "apps", "bin", "tmp", "etc", "var/log").forEach { File(root, it).mkdirs() }
@@ -51,8 +64,60 @@ class MiniOs(context: Context) {
         }
     }
 
-    val prompt: String get() = "${env["USER"]}@${env["HOSTNAME"]}:$cwd$ "
-    fun motd(): String = File(root, "etc/motd").readText()
+    val prompt: String get() {
+        val os = current ?: return "${env["USER"]}@${env["HOSTNAME"]}:$cwd$ "
+        val tpl = runCatching { builder.manifest(os).optString("prompt") }.getOrNull()?.ifBlank { null } ?: "{user}@{os}:{cwd}$ "
+        return tpl.replace("{user}", env["USER"] ?: "user").replace("{os}", os).replace("{cwd}", cwd)
+            .replace("{host}", env["HOSTNAME"] ?: os).let { if (it.endsWith(" ")) it else "$it " }
+    }
+
+    fun motd(): String = current?.let { runCatching { builder.manifest(it).optString("motd") }.getOrNull() }
+        ?: File(root, "etc/motd").readText()
+
+    init {
+        current?.let { os -> env["OS_NAME"] = os; runCatching { builder.manifest(os).optString("user") }.getOrNull()?.ifBlank { null }?.let { env["USER"] = it } }
+    }
+
+    /**
+     * Boots a custom OS: sets it as current, runs its boot.sh, and opens its desktop
+     * in the app window. Returns the boot log.
+     */
+    suspend fun boot(name: String): String {
+        val dir = builder.osDir(name)
+        val os = dir.name
+        val m = builder.manifest(os)
+        val log = StringBuilder()
+        log.append("Booting ${m.optString("icon")} $os ${m.optString("version")}…\n")
+        current = os
+        File(root, "etc/os-current").writeText(os)
+        env["OS_NAME"] = os
+        env["USER"] = m.optString("user").ifBlank { "claude" }
+        env["HOSTNAME"] = os.lowercase()
+        builder.lint(os).forEach { log.append("[WARN] $it\n") }
+        val boot = builder.bootScript(os)
+        if (boot.isFile) {
+            for (l in boot.readLines()) {
+                if (l.isBlank() || l.trimStart().startsWith("#")) continue
+                val o = run(l)
+                log.append("[ OK ] $l\n")
+                if (o.isNotEmpty()) log.append(o.prependIndent("       ")).append('\n')
+            }
+        }
+        val cmds = builder.commandHelp(os)
+        log.append("[ OK ] ${cmds.size} commands: ${cmds.joinToString(" ") { it.first }.ifEmpty { "none" }}\n")
+        host?.openApp(builder.home(os), "$os desktop")
+        log.append("[ OK ] Desktop opened. $os is running. 'osctl shutdown' returns to the stock Mini OS.")
+        return log.toString()
+    }
+
+    /** Back to the stock Mini OS. */
+    fun shutdown(): String {
+        val was = current ?: return "No custom OS is running."
+        current = null
+        File(root, "etc/os-current").delete()
+        env.remove("OS_NAME"); env["USER"] = "claude"; env["HOSTNAME"] = "claude-dev"
+        return "$was shut down. Back to the stock Mini OS."
+    }
 
     fun resolve(path: String): File {
         val virtual = when {
@@ -73,13 +138,21 @@ class MiniOs(context: Context) {
     suspend fun run(line: String): String {
         val trimmed = line.trim()
         if (trimmed.isEmpty()) return ""
-        history += trimmed
-        File(root, "var/log/shell.log").appendText("${Date()} $trimmed\n")
+        if (depth > MAX_DEPTH) return "msh: scripts nested too deep (a script that runs itself?)"
+        if (depth == 0) {
+            history += trimmed
+            if (history.size > 500) history.removeAt(0)
+            val log = File(root, "var/log/shell.log")
+            if (log.length() > 256_000) log.writeText(log.readText().takeLast(128_000))
+            log.appendText("${Date()} $trimmed\n")
+        }
         // JavaScript is passed through whole, so code with ; && | or > isn't split up.
         val first = trimmed.substringBefore(' ')
         if (first in setOf("js", "node", "calc") && trimmed.contains(' ') && !Regex("""^\S+\s+\S+\.js$""").matches(trimmed))
             return evalJsOrError(trimmed.substringAfter(' ').trim())
         val out = StringBuilder()
+        depth++
+        try {
         for (seq in splitTop(trimmed, ";")) {
             for (part in splitTop(seq, "&&")) {
                 val r = runPipeline(part.trim())
@@ -87,6 +160,7 @@ class MiniOs(context: Context) {
                 if (!r.ok) break
             }
         }
+        } finally { depth-- }
         return out.toString().trimEnd('\n')
     }
 
@@ -97,10 +171,15 @@ class MiniOs(context: Context) {
         var redirect: String? = null
         var append = false
         var cmdLine = line
-        Regex("""\s(>>|>)\s*(\S+)\s*$""").find(line)?.let {
-            append = it.groupValues[1] == ">>"
-            redirect = it.groupValues[2]
-            cmdLine = line.substring(0, it.range.first)
+        // The last > or >> outside quotes, followed by a file name.
+        val at = splitTop(line, ">").let { parts -> if (parts.size > 1) line.length - parts.last().length - 1 else -1 }
+        if (at > 0) {
+            val target = line.substring(at + 1).trim()
+            if (target.isNotEmpty() && !target.contains(' ')) {
+                append = line[at - 1] == '>'
+                redirect = target.trim('"', '\'')
+                cmdLine = line.substring(0, if (append) at - 1 else at)
+            }
         }
         var input: String? = null
         var result = R("")
@@ -163,7 +242,10 @@ class MiniOs(context: Context) {
         val a = t.drop(1)
         fun text(): String = stdin ?: a.lastOrNull()?.let { runCatching { resolve(it).readText() }.getOrNull() } ?: ""
         return when (t[0]) {
-            "help" -> R(HELP)
+            "help" -> R(HELP + (current?.let { os ->
+                builder.commandHelp(os).takeIf { it.isNotEmpty() }?.joinToString("\n", "\n$os commands\n") { (n, h) -> "  %-10s %s".format(n, h) } ?: ""
+            } ?: ""))
+            "osctl" -> osctl(a)
             "pwd" -> R(cwd)
             "cd" -> {
                 val d = resolve(a.firstOrNull() ?: "/home")
@@ -203,9 +285,24 @@ class MiniOs(context: Context) {
               "cp" -> { resolve(a[0]).copyRecursively(resolve(a[1]).let { if (it.isDirectory) File(it, resolve(a[0]).name) else it }, true); R("") }
               else -> { val s = resolve(a[0]); var d = resolve(a[1]); if (d.isDirectory) d = File(d, s.name); if (s.renameTo(d)) R("") else R("mv: failed", false) }
             }
-            "write" -> { val f = resolve(a[0]); f.parentFile?.mkdirs(); f.writeText(a.drop(1).joinToString(" ").replace("\\n", "\n")); R("") }
-            "head" -> R(text().lines().take(a.firstOrNull { it.startsWith("-") }?.drop(1)?.toIntOrNull() ?: 10).joinToString("\n"))
-            "tail" -> R(text().lines().takeLast(a.firstOrNull { it.startsWith("-") }?.drop(1)?.toIntOrNull() ?: 10).joinToString("\n"))
+            "write" -> { if (a.isEmpty()) return R("usage: write FILE TEXT", false); val f = resolve(a[0]); f.parentFile?.mkdirs(); f.writeText(a.drop(1).joinToString(" ").replace("\\n", "\n")); R("") }
+            "head", "tail" -> {
+                // head -5 FILE, head -n 5 FILE, or head FILE
+                var n = 10
+                val files = mutableListOf<String>()
+                var i = 0
+                while (i < a.size) {
+                    val x = a[i]
+                    when {
+                        x == "-n" -> { n = a.getOrNull(i + 1)?.toIntOrNull() ?: return R("${t[0]}: -n needs a number", false); i++ }
+                        x.startsWith("-") && x.drop(1).toIntOrNull() != null -> n = x.drop(1).toInt()
+                        else -> files += x
+                    }
+                    i++
+                }
+                val src = stdin ?: files.lastOrNull()?.let { resolve(it).readText() } ?: ""
+                R((if (t[0] == "head") src.lines().take(n) else src.lines().takeLast(n)).joinToString("\n"))
+            }
             "wc" -> text().let { s -> R("${s.lines().size} ${s.split(Regex("\\s+")).count { it.isNotEmpty() }} ${s.length}") }
             "sort" -> R(text().lines().sorted().joinToString("\n"))
             "uniq" -> R(text().lines().fold(mutableListOf<String>()) { acc, l -> if (acc.lastOrNull() != l) acc += l; acc }.joinToString("\n"))
@@ -216,9 +313,9 @@ class MiniOs(context: Context) {
                 R(src.lines().filter { rx.containsMatchIn(it) }.joinToString("\n"))
             }
             "find" -> {
-                val d = resolve(a.firstOrNull() ?: ".")
+                val d = resolve(a.firstOrNull()?.takeIf { !it.startsWith("-") } ?: ".")
                 val name = a.indexOf("-name").takeIf { it >= 0 }?.let { a.getOrNull(it + 1) }
-                val rx = name?.let { Regex(it.replace(".", "\\.").replace("*", ".*")) }
+                val rx = name?.let { Regex(Regex.escape(it).replace("*", "\\E.*\\Q").replace("?", "\\E.\\Q"), RegexOption.IGNORE_CASE) }
                 R(d.walkTopDown().filter { rx == null || rx.matches(it.name) }.joinToString("\n") { virtualPath(it) })
             }
             "date" -> R(Date().toString())
@@ -248,6 +345,7 @@ class MiniOs(context: Context) {
                             if (l.isBlank() || l.trimStart().startsWith("#")) continue
                             val o = run(l)
                             if (o.isNotEmpty()) sb.append(o).append('\n')
+                            if (o.startsWith("msh: scripts nested too deep")) break
                         }
                         R(sb.toString().trimEnd('\n'))
                     }
@@ -287,7 +385,54 @@ class MiniOs(context: Context) {
                 File(dir, "index.html").writeText(StarterApps.blank(name))
                 R("Created /apps/$name/index.html — edit it, then: open /apps/$name")
             }
-            else -> R("msh: command not found: ${t[0]} (type 'help')", false)
+            else -> current?.let { os -> builder.command(os, t[0]) }?.let { (f, lang) -> runOsCommand(f, lang, a, stdin) }
+                ?: R("msh: command not found: ${t[0]} (type 'help')", false)
+        }
+    }
+
+    private suspend fun osctl(a: List<String>): R = when (a.firstOrNull()) {
+        null, "list" -> R(builder.list().joinToString("\n") { if (it == current) "* $it (running)" else "  $it" }
+            .ifEmpty { "No custom OSes yet. Make one: osctl create NAME" })
+        "create" -> R(builder.create(a.getOrNull(1) ?: return R("usage: osctl create NAME [desktop|phone]", false),
+            layout = a.getOrNull(2) ?: "desktop"))
+        "boot" -> R(boot(a.getOrNull(1) ?: return R("usage: osctl boot NAME", false)))
+        "shutdown" -> R(shutdown())
+        "info" -> R(builder.info(a.getOrNull(1) ?: current ?: return R("usage: osctl info NAME", false)))
+        "home" -> {
+            val os = a.getOrNull(1) ?: current ?: return R("No OS running. usage: osctl home NAME", false)
+            host?.openApp(builder.home(os), "$os desktop"); R("Opened the $os desktop.")
+        }
+        "delete" -> {
+            val os = a.getOrNull(1) ?: return R("usage: osctl delete NAME", false)
+            if (builder.osDir(os).name == current) shutdown()
+            R(builder.delete(os))
+        }
+        else -> R("usage: osctl list|create NAME [desktop|phone]|boot NAME|shutdown|info [NAME]|home [NAME]|delete NAME", false)
+    }
+
+    /** Runs a command the booted OS defines: JS with args/stdin/OS, or a shell script with $1..$9 and $@. */
+    private suspend fun runOsCommand(f: File, lang: String, args: List<String>, stdin: String?): R {
+        if (depth > MAX_DEPTH) return R("msh: commands nested too deep", false)
+        val os = current ?: return R("msh: no OS running", false)
+        return if (lang == "js") {
+            val m = builder.manifest(os)
+            val info = JSONObject().put("name", os).put("version", m.optString("version"))
+                .put("apps", JSONArray(((0 until (m.optJSONArray("apps")?.length() ?: 0)).map { m.getJSONArray("apps").getJSONObject(it).optString("id") })))
+            val out = evalJsOrError("(function(args, stdin, OS){\n${f.readText()}\n})(${JSONArray(args)}, ${JSONObject.quote(stdin ?: "")}, $info)")
+            R(out, !out.startsWith("Error:"))
+        } else {
+            val sb = StringBuilder()
+            depth++
+            try {
+                for (l in f.readLines()) {
+                    if (l.isBlank() || l.trimStart().startsWith("#")) continue
+                    var line = l.replace("\$@", args.joinToString(" "))
+                    for (i in 9 downTo 1) line = line.replace("\$$i", args.getOrElse(i - 1) { "" })
+                    val o = run(line)
+                    if (o.isNotEmpty()) sb.append(o).append('\n')
+                }
+            } finally { depth-- }
+            R(sb.toString().trimEnd('\n'))
         }
     }
 
@@ -303,6 +448,11 @@ class MiniOs(context: Context) {
         host?.evalJs(code) ?: "JS engine not ready (open the Mini OS tab once)."
 
     companion object {
+        private const val MAX_DEPTH = 8
+        /** Built-in command names; custom OS commands can't use them. */
+        val BUILTINS = setOf("help", "pwd", "cd", "ls", "tree", "cat", "echo", "touch", "mkdir", "rm", "cp", "mv", "write",
+            "head", "tail", "wc", "sort", "uniq", "grep", "find", "date", "uptime", "whoami", "uname", "env", "export",
+            "history", "clear", "df", "ps", "kill", "calc", "js", "node", "sh", "run", "open", "apps", "pkg", "newapp", "osctl")
         val HELP = """
             Mini OS shell commands
               Files:   ls [-l] cd pwd tree cat touch mkdir rm cp mv write find
@@ -310,6 +460,7 @@ class MiniOs(context: Context) {
               System:  date uptime whoami uname env export history ps kill df clear
               Code:    js CODE | js file.js | run script.sh|app.js|app.html | calc EXPR
               Apps:    apps | open /apps/NAME | newapp NAME | pkg list|install|remove
+              OS:      osctl list | create NAME | boot NAME | shutdown | info | home | delete
             Chain commands with ; or &&
         """.trimIndent()
     }

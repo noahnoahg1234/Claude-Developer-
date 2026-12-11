@@ -18,6 +18,7 @@ object DevUtils {
     suspend fun http(method: String, url: String, headers: Map<String, String>, body: String?): String =
         withContext(Dispatchers.IO) {
             val start = System.currentTimeMillis()
+            require(url.startsWith("http://") || url.startsWith("https://")) { "URL must start with http:// or https://" }
             val conn = URL(url).openConnection() as HttpURLConnection
             try {
                 conn.requestMethod = method.uppercase()
@@ -51,6 +52,7 @@ object DevUtils {
 
     /** Downloads [url] to [dest], refusing anything larger than [maxBytes]. */
     fun download(url: String, dest: File, maxBytes: Long): String {
+        require(url.startsWith("http://") || url.startsWith("https://")) { "Only http:// and https:// URLs can be downloaded" }
         val conn = URL(url).openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = 15_000; conn.readTimeout = 60_000
@@ -120,13 +122,13 @@ object DevUtils {
                 .start()
         } catch (e: Exception) { return@withContext "Could not start the shell: ${e.message}" }
         val out = StringBuilder()
-        val t = Thread { p.inputStream.bufferedReader().forEachLine { if (out.length < 100_000) out.append(it).append('\n') } }
+        // The reader thread and this one both touch [out], so lock it.
+        val t = Thread { runCatching { p.inputStream.bufferedReader().forEachLine { synchronized(out) { if (out.length < 100_000) out.append(it).append('\n') } } } }
         t.start()
         val done = p.waitFor(timeoutSec, TimeUnit.SECONDS)
         if (!done) p.destroyForcibly()
         t.join(2000)
-        out.append(if (done) "[exit ${p.exitValue()}]" else "[timed out]")
-        out.toString()
+        synchronized(out) { out.toString() } + if (done) "[exit ${p.exitValue()}]" else "[timed out after ${timeoutSec}s]"
     }
 
     fun deviceInfo(context: Context): String {

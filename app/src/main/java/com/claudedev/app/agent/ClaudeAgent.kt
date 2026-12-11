@@ -50,6 +50,8 @@ interface AgentListener {
     fun onStatus(status: String)
     /** Return true to allow the tool call. Called only for sensitive tools in Ask mode. */
     suspend fun requestApproval(name: String, input: Map<String, Any?>): Boolean
+    /** A note from the app itself (not Claude), e.g. that a double-check pass started. */
+    fun onNotice(text: String) {}
 }
 
 enum class Effort(val api: BetaOutputConfig.Effort) {
@@ -74,6 +76,12 @@ class ClaudeAgent(
     var maxIterations: Int = 60,
     /** Anthropic-hosted web search and web fetch tools. */
     var webTools: Boolean = true,
+    /**
+     * Double-check: when Claude is about to finish a turn in which it changed files, this
+     * returns a message asking it to review and test its changes for bugs first (null = nothing
+     * to check). It runs once per turn.
+     */
+    var reviewPrompt: (() -> String?)? = null,
 ) {
     private val client: AnthropicClient = AnthropicOkHttpClient.builder()
         .apiKey(connectCode.trim())
@@ -105,6 +113,7 @@ class ClaudeAgent(
             try {
 
             var iterations = 0
+            var reviewed = false
             while (!cancelled && iterations++ < maxIterations) {
                 listener.onStatus("Thinking…")
                 val builder = MessageCreateParams.builder()
@@ -176,7 +185,19 @@ class ClaudeAgent(
                 }
                 // A long server-tool turn can pause; send the history back to let it continue.
                 if (stop == BetaStopReason.PAUSE_TURN) continue
-                if (toolUses.isEmpty()) break
+                if (toolUses.isEmpty()) {
+                    if (stop == BetaStopReason.MAX_TOKENS) {
+                        listener.onAssistantText("⚠ The reply hit the length limit and was cut off. Send \"continue\" for the rest.")
+                        break
+                    }
+                    // Before finishing, have Claude double-check what it changed for bugs (once per turn).
+                    val review = if (!reviewed && iterations < maxIterations) reviewPrompt?.invoke() else null
+                    if (review == null) break
+                    reviewed = true
+                    listener.onNotice("🔎 Double-checking the changes for bugs…")
+                    history += BetaMessageParam.ofUser(review)
+                    continue
+                }
 
                 val results = mutableListOf<BetaContentBlockParam>()
                 val plain = mutableListOf<Triple<String, String, Boolean>>()

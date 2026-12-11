@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>OS</title>
+<style>
+:root{--bg:#1f1e1d;--surface:#2b2a27;--text:#f5f4ef;--accent:#d97757;--font:sans-serif;--wall:linear-gradient(135deg,#2b2a27,#1f1e1d)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;font-family:var(--font);color:var(--text);background:var(--bg)}
+#desk{position:absolute;inset:0 0 48px 0;background:var(--wall);background-size:cover}
+#icons{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px;padding:14px}
+.icon{display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 4px;border-radius:12px;cursor:pointer;user-select:none;text-align:center}
+.icon:active,.icon:hover{background:rgba(255,255,255,.12)}
+.icon .g{width:54px;height:54px;border-radius:14px;background:var(--surface);display:flex;align-items:center;justify-content:center;font-size:30px;box-shadow:0 2px 8px rgba(0,0,0,.35)}
+.icon .t{font-size:12px;text-shadow:0 1px 3px rgba(0,0,0,.8);word-break:break-word}
+#bar{position:absolute;left:0;right:0;bottom:0;height:48px;background:var(--surface);display:flex;align-items:center;gap:6px;padding:0 6px;box-shadow:0 -2px 10px rgba(0,0,0,.4);z-index:9000}
+#bar button{background:transparent;color:var(--text);border:0;border-radius:8px;height:38px;padding:0 10px;font:inherit;font-size:14px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:130px}
+#bar button.on{background:rgba(255,255,255,.14)}
+#start{background:var(--accent)!important;color:#fff!important;font-weight:bold}
+#tasks{flex:1;display:flex;gap:4px;overflow-x:auto}
+#clock{font-size:13px;opacity:.85;padding:0 6px}
+#menu{position:absolute;left:6px;bottom:54px;width:250px;max-height:70%;overflow:auto;background:var(--surface);border-radius:12px;padding:8px;display:none;z-index:9500;box-shadow:0 6px 24px rgba(0,0,0,.5)}
+#menu .h{padding:8px;font-weight:bold;color:var(--accent)}
+#menu div.i{padding:10px;border-radius:8px;cursor:pointer}
+#menu div.i:hover{background:rgba(255,255,255,.1)}
+.win{position:absolute;background:var(--bg);border-radius:10px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 8px 30px rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.08);min-width:160px;min-height:120px;resize:both}
+.win .tb{height:34px;flex:none;display:flex;align-items:center;gap:8px;padding:0 6px 0 12px;background:var(--surface);cursor:move;touch-action:none;user-select:none}
+.win .tb span{flex:1;font-size:13px;font-weight:bold;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.win .tb button{width:26px;height:26px;border:0;border-radius:13px;background:rgba(255,255,255,.12);color:var(--text);cursor:pointer;font-size:13px;line-height:26px;padding:0}
+.win .tb button.x:hover{background:#c0392b}
+.win .body{flex:1;position:relative;overflow:auto}
+.win iframe{border:0;width:100%;height:100%;display:block;background:#fff}
+.win.min{display:none}
+body.phone .win{left:0!important;top:0!important;width:100%!important;height:100%!important;border-radius:0;resize:none}
+body.phone .win .tb{cursor:default}
+body.phone #desk{inset:26px 0 48px 0}
+#status{display:none;position:absolute;top:0;left:0;right:0;height:26px;background:rgba(0,0,0,.35);font-size:12px;align-items:center;justify-content:space-between;padding:0 12px;z-index:9100}
+body.phone #status{display:flex}
+body.phone #bar{justify-content:space-around}
+body.phone #tasks,body.phone #clock{display:none}
+#toasts{position:absolute;top:32px;right:10px;left:10px;display:flex;flex-direction:column;align-items:flex-end;gap:6px;z-index:9900;pointer-events:none}
+.toast{background:var(--surface);border-left:4px solid var(--accent);padding:10px 14px;border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.5);max-width:90%;font-size:14px;animation:tin .25s}
+@keyframes tin{from{opacity:0;transform:translateY(-8px)}}
+#splash{position:absolute;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;z-index:10000;transition:opacity .4s}
+#splash .logo{font-size:72px}
+#splash .n{font-size:26px;font-weight:bold}
+#splash .p{width:160px;height:4px;background:var(--surface);border-radius:2px;overflow:hidden}
+#splash .p div{height:100%;width:0;background:var(--accent);transition:width .9s ease-out}
+.term{font-family:monospace;font-size:13px;padding:8px;height:100%;display:flex;flex-direction:column;background:#111}
+.term .out{flex:1;overflow:auto;white-space:pre-wrap;word-break:break-word}
+.term .row{display:flex;gap:6px;align-items:center}
+.term .row b{color:var(--accent);font-weight:normal}
+.term input{flex:1;background:transparent;border:0;color:#eee;font:inherit;outline:none}
+.about{padding:20px;line-height:1.6}
+.about .big{font-size:56px}
+.about code{background:var(--surface);padding:2px 6px;border-radius:4px}
+</style>
+</head>
+<body>
+<div id="splash"><div class="logo"></div><div class="n"></div><div class="p"><div></div></div></div>
+<div id="status"><span id="sname"></span><span id="sclock"></span></div>
+<div id="desk"><div id="icons"></div></div>
+<div id="menu"></div>
+<div id="bar"><button id="start"></button><div id="tasks"></div><span id="clock"></span></div>
+<div id="toasts"></div>
+<script>
+window.OS_DATA = /*__OS_DATA__*/{"name":"Preview","version":"1.0","icon":"💠","layout":"desktop","splash":true,"theme":{},"apps":[],"commands":{}};
+</script>
+<script>
+(function(){
+"use strict";
+var D = window.OS_DATA, $ = function(id){ return document.getElementById(id); };
+var root = document.documentElement.style, th = D.theme || {};
+var themeKeys = {background:"--bg", surface:"--surface", text:"--text", accent:"--accent", font:"--font", wallpaper:"--wall"};
+Object.keys(themeKeys).forEach(function(k){ if (th[k]) root.setProperty(themeKeys[k], th[k]); });
+document.title = D.name;
+var phone = D.layout === "phone";
+if (phone) document.body.classList.add("phone");
+
+// ---- Built-in apps ----
+var builtins = {
+  terminal: {title: "Terminal", icon: "⌨️", make: makeTerminal},
+  about: {title: "About", icon: "ℹ️", make: makeAbout}
+};
+var apps = (D.apps || []).map(function(a){ return {id: a.id, title: a.title || a.id, icon: a.icon || "📦"}; });
+Object.keys(builtins).forEach(function(id){
+  if (!apps.some(function(a){ return a.id === id; })) apps.push({id: id, title: builtins[id].title, icon: builtins[id].icon, builtin: true});
+});
+
+function el(tag, cls, text){ var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+// ---- Desktop icons and start menu ----
+apps.forEach(function(a){
+  var i = el("div", "icon"); i.appendChild(el("div", "g", a.icon)); i.appendChild(el("div", "t", a.title));
+  i.onclick = function(){ open(a.id); };
+  $("icons").appendChild(i);
+});
+var menu = $("menu");
+menu.appendChild(el("div", "h", D.icon + " " + D.name + " " + (D.version || "")));
+apps.forEach(function(a){
+  var i = el("div", "i", a.icon + "  " + a.title);
+  i.onclick = function(){ menu.style.display = "none"; open(a.id); };
+  menu.appendChild(i);
+});
+$("start").textContent = phone ? "◀" : (D.icon + " " + D.name);
+$("start").onclick = function(){
+  if (phone) { closeTop(); return; }
+  menu.style.display = menu.style.display === "block" ? "none" : "block";
+};
+if (phone) {
+  var home = el("button", null, "●"); home.onclick = function(){ wins.forEach(function(w){ w.el.classList.add("min"); }); };
+  var list = el("button", null, "▢"); list.onclick = function(){ menu.style.display = menu.style.display === "block" ? "none" : "block"; };
+  $("bar").appendChild(home); $("bar").appendChild(list);
+}
+$("desk").addEventListener("pointerdown", function(){ menu.style.display = "none"; });
+$("sname").textContent = D.icon + " " + D.name;
+
+function tick(){
+  var t = new Date().toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  $("clock").textContent = t; $("sclock").textContent = t;
+}
+tick(); setInterval(tick, 10000);
+
+// ---- Window manager ----
+var wins = [], z = 100, nextId = 1;
+function focus(w){
+  w.el.style.zIndex = ++z; w.el.classList.remove("min");
+  wins.forEach(function(o){ o.btn.classList.toggle("on", o === w); });
+}
+function open(id){
+  var a = apps.filter(function(x){ return x.id === id; })[0];
+  if (!a) { notify("No app called " + id); return null; }
+  var existing = wins.filter(function(w){ return w.app === id; })[0];
+  if (existing) { focus(existing); return existing; }
+  var w = {app: id, id: nextId++};
+  var e = el("div", "win"), tb = el("div", "tb"), title = el("span", null, a.icon + " " + a.title);
+  var mn = el("button", null, "–"), x = el("button", "x", "✕"), body = el("div", "body");
+  tb.appendChild(title); if (!phone) tb.appendChild(mn); tb.appendChild(x);
+  e.appendChild(tb); e.appendChild(body);
+  var W = innerWidth, H = innerHeight - 48, n = wins.length % 6;
+  e.style.width = Math.min(W - 20, 420) + "px"; e.style.height = Math.min(H - 20, 460) + "px";
+  e.style.left = Math.max(4, Math.min(W - Math.min(W - 20, 420) - 4, 10 + n * 22)) + "px";
+  e.style.top = Math.max(4, 10 + n * 22) + "px";
+  if (builtins[id] && !(D.apps || []).some(function(x){ return x.id === id; })) builtins[id].make(body);
+  else { var f = el("iframe"); f.src = "apps/" + encodeURIComponent(id) + "/index.html"; body.appendChild(f); }
+  mn.onclick = function(ev){ ev.stopPropagation(); e.classList.add("min"); w.btn.classList.remove("on"); };
+  x.onclick = function(ev){ ev.stopPropagation(); close(w); };
+  e.addEventListener("pointerdown", function(){ focus(w); });
+  drag(e, tb);
+  w.el = e;
+  w.btn = el("button", null, a.icon + " " + a.title);
+  w.btn.onclick = function(){ if (w.el.classList.contains("min") || w.btn.classList.contains("on") === false) focus(w); else { w.el.classList.add("min"); w.btn.classList.remove("on"); } };
+  $("tasks").appendChild(w.btn);
+  document.body.appendChild(e);
+  wins.push(w); focus(w);
+  return w;
+}
+function close(w){
+  w.el.remove(); w.btn.remove();
+  wins = wins.filter(function(o){ return o !== w; });
+}
+function closeTop(){
+  var vis = wins.filter(function(w){ return !w.el.classList.contains("min"); });
+  vis.sort(function(a, b){ return (+b.el.style.zIndex) - (+a.el.style.zIndex); });
+  if (vis[0]) close(vis[0]);
+}
+function drag(win, handle){
+  var sx, sy, ox, oy, on = false;
+  handle.addEventListener("pointerdown", function(ev){
+    if (phone || ev.target.tagName === "BUTTON") return;
+    on = true; sx = ev.clientX; sy = ev.clientY; ox = win.offsetLeft; oy = win.offsetTop;
+    handle.setPointerCapture(ev.pointerId);
+  });
+  handle.addEventListener("pointermove", function(ev){
+    if (!on) return;
+    win.style.left = Math.max(-win.offsetWidth + 60, Math.min(innerWidth - 60, ox + ev.clientX - sx)) + "px";
+    win.style.top = Math.max(0, Math.min(innerHeight - 90, oy + ev.clientY - sy)) + "px";
+  });
+  handle.addEventListener("pointerup", function(){ on = false; });
+}
+
+// ---- Notifications ----
+function notify(text){
+  var t = el("div", "toast", String(text)); $("toasts").appendChild(t);
+  setTimeout(function(){ t.remove(); }, 3500);
+}
+
+// Apps talk to the OS with: parent.postMessage({os: "notify", text: "Hi"}, "*")
+// or {os: "open", app: "notes"} or {os: "close"}.
+window.addEventListener("message", function(ev){
+  var m = ev.data || {};
+  if (m.os === "notify") notify(m.text);
+  else if (m.os === "open") open(m.app);
+  else if (m.os === "close") closeTop();
+});
+
+// ---- Commands (the OS's own JavaScript commands) ----
+var OS = {name: D.name, version: D.version, layout: D.layout, apps: apps.map(function(a){ return a.id; }), open: open, notify: notify};
+function runCommand(line, print){
+  var parts = line.trim().split(/\s+/), cmd = parts[0], args = parts.slice(1);
+  if (!cmd) return;
+  var c = (D.commands || {})[cmd];
+  if (cmd === "help") {
+    print("Built in: help clear echo date apps open APP about");
+    var names = Object.keys(D.commands || {});
+    if (names.length) print("Commands: " + names.map(function(n){ return n + (D.commands[n].help ? " — " + D.commands[n].help : ""); }).join("\n          "));
+  } else if (cmd === "clear") print(null);
+  else if (cmd === "echo") print(args.join(" "));
+  else if (cmd === "date") print(new Date().toString());
+  else if (cmd === "apps") print(apps.map(function(a){ return a.id; }).join("  "));
+  else if (cmd === "open") print(open(args[0]) ? "opened " + args[0] : "no app " + args[0]);
+  else if (cmd === "about") print(D.name + " " + (D.version || "") + (D.description ? " — " + D.description : ""));
+  else if (c && c.lang === "js") {
+    var out = [], log = console.log;
+    console.log = function(){ out.push(Array.prototype.map.call(arguments, function(a){ return typeof a === "object" ? JSON.stringify(a) : String(a); }).join(" ")); };
+    try { var r = new Function("args", "stdin", "OS", c.code)(args, "", OS); if (r !== undefined) out.push(typeof r === "object" ? JSON.stringify(r) : String(r)); }
+    catch (e) { out.push("Error: " + e.message); }
+    finally { console.log = log; }
+    if (out.length) print(out.join("\n"));
+  } else if (c) print(cmd + ": shell command — run it in the Mini OS terminal");
+  else print(cmd + ": command not found (type help)");
+}
+
+function makeTerminal(body){
+  var t = el("div", "term"), out = el("div", "out"), row = el("div", "row"), p = el("b", null, (D.user || "user") + "@" + D.name + " $"), inp = el("input");
+  inp.autocapitalize = "off"; inp.spellcheck = false;
+  row.appendChild(p); row.appendChild(inp); t.appendChild(out); t.appendChild(row); body.appendChild(t);
+  function print(s){ if (s === null) { out.textContent = ""; return; } out.textContent += s + "\n"; out.scrollTop = out.scrollHeight; }
+  var motd = D.motd || ("Welcome to " + D.name);
+  print(/help/i.test(motd) ? motd : motd + "\nType help for commands.");
+  inp.addEventListener("keydown", function(ev){
+    if (ev.key !== "Enter") return;
+    var line = inp.value; inp.value = "";
+    print("$ " + line); runCommand(line, print);
+  });
+  setTimeout(function(){ inp.focus(); }, 50);
+}
+function makeAbout(body){
+  var a = el("div", "about");
+  a.appendChild(el("div", "big", D.icon));
+  a.appendChild(el("h2", null, D.name + " " + (D.version || "")));
+  if (D.description) a.appendChild(el("p", null, D.description));
+  a.appendChild(el("p", null, apps.length + " apps · " + Object.keys(D.commands || {}).length + " commands · " + (phone ? "phone" : "desktop") + " layout"));
+  if (D.author) a.appendChild(el("p", null, "Made by " + D.author));
+  a.appendChild(el("p", null, "Built with the Claude Dev OS Creator."));
+  body.appendChild(a);
+}
+
+window.OS = OS;
+window.__osRun = runCommand;
+window.onerror = function(msg, src, line){ notify("⚠ " + msg); };
+
+// ---- Boot splash ----
+var sp = $("splash");
+sp.querySelector(".logo").textContent = D.icon;
+sp.querySelector(".n").textContent = D.name;
+function booted(){ sp.style.opacity = "0"; setTimeout(function(){ sp.remove(); }, 400); console.log(D.name + " booted: " + apps.length + " apps"); (D.autostart || []).forEach(open); }
+if (D.splash === false || location.hash === "#nosplash") { sp.remove(); console.log(D.name + " booted: " + apps.length + " apps"); (D.autostart || []).forEach(open); }
+else { requestAnimationFrame(function(){ sp.querySelector(".p div").style.width = "100%"; }); setTimeout(booted, 1000); }
+})();
+</script>
+</body>
+</html>

@@ -61,7 +61,10 @@ class ChatViewModel : ViewModel() {
             agent = ClaudeAgent(s.connectCode, app.tools.specs, app.tools)
             agentKey = s.connectCode
         }
-        return agent!!.apply { model = s.model; effort = s.effort; askBeforeSensitive = s.askBeforeActions }
+        return agent!!.apply {
+            model = s.model; effort = s.effort; askBeforeSensitive = s.askBeforeActions
+            reviewPrompt = if (s.doubleCheck) ({ app.tools.takeChanges().takeIf { it.isNotEmpty() }?.let { reviewMessage(it) } }) else null
+        }
     }
 
     private fun add(kind: Kind, text: String) { items.add(ChatItem(kind, text)) }
@@ -80,6 +83,7 @@ class ChatViewModel : ViewModel() {
         if (text.startsWith("/")) { command(text); drain(); return }
         val a = agent() ?: run { add(Kind.ERROR, "Not connected. Add your Claude connect code in Settings (/connect)."); return }
         busy.value = true
+        app.tools.beginTurn()
         job = viewModelScope.launch {
             try { a.send(text, app.tools.systemPrompt(), listener) }
             finally { busy.value = false; status.value = ""; drain() }
@@ -115,6 +119,7 @@ class ChatViewModel : ViewModel() {
                 if (result.lines().size > 12) "\n… (${result.lines().size} lines)" else "")
         }
         override fun onStatus(status: String) = ui { this@ChatViewModel.status.value = status }
+        override fun onNotice(text: String) = ui { add(Kind.SYSTEM, text) }
         override suspend fun requestApproval(name: String, input: Map<String, Any?>): Boolean {
             val d = CompletableDeferred<Boolean>()
             withContext(Dispatchers.Main) { approval.value = Approval(name, input, d) }
@@ -169,6 +174,12 @@ class ChatViewModel : ViewModel() {
                 else { s.model = arg; add(Kind.SYSTEM, "Model set to $arg") }
             "/effort" -> runCatching { Effort.valueOf(arg.uppercase()) }.onSuccess { s.effort = it; add(Kind.SYSTEM, "Effort: $it") }
                 .onFailure { add(Kind.SYSTEM, "Effort: ${s.effort}. Use /effort low|medium|high|xhigh|max") }
+            "/check" -> when (arg) {
+                "on" -> { s.doubleCheck = true; add(Kind.SYSTEM, "Double-check on: Claude reviews and tests its changes for bugs before finishing.") }
+                "off" -> { s.doubleCheck = false; add(Kind.SYSTEM, "Double-check off.") }
+                else -> add(Kind.SYSTEM, "Double-check: ${if (s.doubleCheck) "on" else "off"}. Use /check on|off")
+            }
+            "/osc" -> run { app.miniOs.run("osctl $arg") }
             "/mode" -> when (arg) {
                 "ask" -> { s.askBeforeActions = true; add(Kind.SYSTEM, "Ask mode: Claude asks before phone actions.") }
                 "auto" -> { s.askBeforeActions = false; add(Kind.SYSTEM, "Auto mode: Claude acts without asking.") }
@@ -211,6 +222,18 @@ class ChatViewModel : ViewModel() {
     }
 
     companion object {
+        /** The automatic double-check request sent to Claude when a turn changed files. */
+        fun reviewMessage(changes: List<String>): String = """
+            [Automatic double-check from Claude Dev, not typed by the user]
+            You changed: ${changes.take(30).joinToString(", ")}${if (changes.size > 30) " and ${changes.size - 30} more" else ""}.
+            Before you finish, double-check your work for bugs:
+            1. Re-read what you changed and look for logic errors, typos, wrong names or paths, missing pieces and unhandled edge cases.
+            2. Run code_check on changed code, and actually run or test what you built (project_run, browser_read, browser_screenshot,
+               os_test, minios, vm_exec) instead of assuming it works.
+            3. Fix anything you find and test it again.
+            Then give the user a short final summary: what you checked, and what you fixed (if everything was already right, say so in one line).
+        """.trimIndent()
+
         val WELCOME = """
             ✻ Welcome to Claude Dev
             Ask Claude to build, test and run code, browse the web, or use apps on your phone.
@@ -222,6 +245,7 @@ class ChatViewModel : ViewModel() {
               /help /clear /status /stop /tools /todo /memory
               /model [id]    /effort low|medium|high|xhigh|max
               /mode ask|auto (ask before phone actions)
+              /check on|off  double-check changes for bugs
               /connect       connect code & settings
             Projects (Documents/Claude Projects)
               /projects   /project NAME (set active)   /files [PATH]
@@ -231,6 +255,7 @@ class ChatViewModel : ViewModel() {
             Dev
               /vm list|create|start|stop|delete|snapshot|exec
               /os CMD   /js CODE   /shell CMD   /http METHOD URL
+              /osc list|boot NAME|shutdown|info   (OS Creator)
               /browse URL   /read   /device   /logcat
         """.trimIndent()
     }

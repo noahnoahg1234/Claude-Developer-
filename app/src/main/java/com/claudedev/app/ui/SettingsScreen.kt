@@ -75,6 +75,7 @@ fun SettingsScreen(onDisconnected: () -> Unit) {
     var model by remember { mutableStateOf(s.model) }
     var effort by remember { mutableStateOf(s.effort) }
     var ask by remember { mutableStateOf(s.askBeforeActions) }
+    var doubleCheck by remember { mutableStateOf(s.doubleCheck) }
     var newCode by remember { mutableStateOf("") }
     var showCode by remember { mutableStateOf(false) }
     var codeNote by remember { mutableStateOf("") }
@@ -133,6 +134,13 @@ fun SettingsScreen(onDisconnected: () -> Unit) {
                     Text("Claude asks before tapping, typing, opening apps or running commands.", color = C.Muted, fontSize = 12.sp)
                 }
                 Switch(ask, { ask = it; s.askBeforeActions = it })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Double-check for bugs")
+                    Text("Before finishing, Claude re-reads and tests everything it changed, and fixes what it finds.", color = C.Muted, fontSize = 12.sp)
+                }
+                Switch(doubleCheck, { doubleCheck = it; s.doubleCheck = it })
             }
         }
 

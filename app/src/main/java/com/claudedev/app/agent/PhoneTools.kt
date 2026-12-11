@@ -84,6 +84,37 @@ class PhoneTools(
         ToolSpec("minios_run_js", "Evaluate JavaScript in the Mini OS engine and return console output and the result.",
             mapOf("code" to str("JavaScript code")), listOf("code")),
 
+        // --- OS Creator ---
+        ToolSpec("os_list", "List the operating systems made with the OS Creator, and which one is running in the Mini OS.", emptyMap()),
+        ToolSpec("os_create", "Create a new operating system that runs inside the Mini OS. It gets a desktop (icons, draggable windows, taskbar, start menu, clock, notifications, boot splash) or a phone layout (status bar, app grid, full-screen apps, back/home buttons), a built-in Terminal and About app, its own shell prompt and message of the day. starter=true (default) adds Notes, Calculator, Todo, Clock and Paint apps and example commands to build on. Then shape it with os_configure, os_add_app and os_add_command, boot it with os_boot and check it with os_test.",
+            mapOf("name" to str("OS name (letters, numbers, . _ -)"), "description" to str("One line about the OS"),
+                "layout" to enumOf("Desktop with windows, or phone-style launcher", "desktop", "phone"),
+                "icon" to str("An emoji used as the logo"), "accent" to str("Accent color, e.g. #4f8cff"),
+                "starter" to bool("Add starter apps and example commands (default true)")), listOf("name")),
+        ToolSpec("os_configure", "Change an OS: theme colors (CSS values), wallpaper (any CSS background, e.g. 'linear-gradient(135deg,#0f2027,#2c5364)'), font, layout, logo icon, version, author, boot splash, the shell prompt ({user} {os} {cwd} {host}), the message of the day, the user name, apps to open at startup, and boot (the boot.sh script: Mini OS shell commands run at boot). Only the fields you pass change; the desktop is rebuilt.",
+            mapOf("name" to str("OS name"), "description" to str("Description"), "version" to str("Version"), "author" to str("Author"),
+                "icon" to str("Emoji logo"), "layout" to enumOf("Layout", "desktop", "phone"), "splash" to bool("Show the boot splash"),
+                "background" to str("Page background color"), "surface" to str("Taskbar/window color"), "text" to str("Text color"),
+                "accent" to str("Accent color"), "font" to str("CSS font-family"), "wallpaper" to str("CSS background for the desktop"),
+                "prompt" to str("Shell prompt template"), "motd" to str("Message shown in the terminal"), "user" to str("User name"),
+                "autostart" to str("App ids to open after boot, comma separated"), "boot" to str("Full boot.sh script")), listOf("name")),
+        ToolSpec("os_add_app", "Add (or replace) an app on an OS's desktop. The html is the app's index.html (a full page; it runs in a window). Apps can talk to the OS with parent.postMessage({os:'notify', text:'…'}, '*'), {os:'open', app:'ID'} or {os:'close'}. Put extra files in /os/NAME/apps/ID/ with minios_write_file.",
+            mapOf("name" to str("OS name"), "id" to str("App id (letters, numbers, - _)"), "title" to str("Title under the icon"),
+                "icon" to str("Emoji icon"), "html" to str("The app's full HTML")), listOf("name", "id", "html")),
+        ToolSpec("os_add_command", "Add (or replace) a command in an OS. lang=js: the code is a function body that gets args (array of strings), stdin (string) and OS ({name, version, apps}) and returns or console.logs its output; it works in the Mini OS shell and the OS's own Terminal app. lang=sh: Mini OS shell lines with \$1..\$9 and \$@ for arguments. Commands work in the Mini OS shell once the OS is booted.",
+            mapOf("name" to str("OS name"), "command" to str("Command name"), "lang" to enumOf("Language", "js", "sh"),
+                "code" to str("The code"), "help" to str("One line shown by 'help'")), listOf("name", "command", "lang", "code")),
+        ToolSpec("os_remove", "Remove an app or command from an OS, or delete a whole OS (kind=os).",
+            mapOf("name" to str("OS name"), "kind" to enumOf("What to remove", "app", "command", "os"), "id" to str("App id or command name")),
+            listOf("name", "kind"), sensitive = true),
+        ToolSpec("os_boot", "Boot an OS in the Mini OS: runs its boot.sh, switches the shell to its prompt and commands, and opens its desktop in the Mini OS app window. name='stock' shuts down back to the stock Mini OS. Use show_user(screen=minios) to let the user see it.",
+            mapOf("name" to str("OS name, or 'stock'")), listOf("name")),
+        ToolSpec("os_test", "Test an OS: checks its files, apps and commands for errors, runs the given commands, loads its desktop in the Claude Dev browser, and returns console errors and a screenshot. Pass open_app to also open an app window and see it. Run this after every change to an OS.",
+            mapOf("name" to str("OS name"), "open_app" to str("Optional app id to open before the screenshot"),
+                "commands" to arr("Optional JS commands to run in the OS's terminal, e.g. ['hello world']", mapOf("type" to "string"))), listOf("name")),
+        ToolSpec("os_export", "Copy an OS into Claude Projects as a web project (NAME-os/index.html plus its apps) so it can be run in any browser, and zip it to Claude Projects/Exports.",
+            mapOf("name" to str("OS name")), listOf("name")),
+
         // --- Browser ---
         ToolSpec("browser_open", "Open a URL (or search terms) in the Claude Dev browser and wait for it to load.",
             mapOf("url" to str("URL or search query")), listOf("url")),
@@ -205,13 +236,60 @@ class PhoneTools(
                 "Couldn't capture the page. Open it with show_user(screen=browser) and try again.")
             ToolOutput("Browser page: ${browser.pageTitle.value} — ${browser.pageUrl.value}", jpeg)
         }
-        else -> ToolOutput(text(name, input))
+        "os_test" -> osTest(input)
+        else -> ToolOutput(text(name, input)).also { if (name in CHANGES) noteChange(name, input) }
+    }
+
+    // ---- Double-checking: what changed this turn, and automatic syntax checks ----
+
+    private val changed = LinkedHashSet<String>()
+
+    /** Called when a new user message starts a turn. */
+    fun beginTurn() = synchronized(changed) { changed.clear() }
+
+    /** Files and OSes changed since [beginTurn]; clears the list. */
+    fun takeChanges(): List<String> = synchronized(changed) { changed.toList().also { changed.clear() } }
+
+    private fun noteChange(tool: String, input: Map<String, Any?>) = synchronized(changed) {
+        val what = when {
+            tool.startsWith("os_") -> "OS ${input.s("name")}"
+            tool.startsWith("minios_") -> "Mini OS ${input.s("path")}"
+            tool.startsWith("vm_") -> "VM ${input.s("vm")}: ${input.s("path")}"
+            tool == "file_move" || tool == "file_copy" -> input.s("to")
+            else -> input.s("path")
+        }
+        if (what != null) changed += what
+    }
+
+    /** Runs a syntax check after an edit; returns a line to add to the tool result, or "" if the type can't be checked. */
+    private suspend fun autoCheck(f: File): String {
+        if (!f.isFile || f.length() > 1_000_000) return ""
+        val r = runCatching { checkCode(f.name, withContext(Dispatchers.IO) { f.readText() }) }.getOrElse { return "" }
+        if (r.startsWith("Can't check") || r.startsWith("Uses ES modules")) return ""
+        return if (r.startsWith("OK")) "\nAuto-check: $r" else "\n⚠ Auto-check found a problem: $r\nFix it before moving on."
     }
 
     private val history get() = projects.history
 
     /** Syntax check for a file's text (used by code_check and the editor). */
     suspend fun checkCode(name: String, text: String): String {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        if (ext == "html" || ext == "htm") {
+            val tags = CodeTools.check(name, text) ?: ""
+            if (!tags.startsWith("OK")) return tags
+            // Also check the JavaScript inside <script> tags.
+            val problems = mutableListOf<String>()
+            for (m in Regex("""<script(\s[^>]*)?>([\s\S]*?)</script>""", RegexOption.IGNORE_CASE).findAll(text)) {
+                val attrs = m.groupValues[1].lowercase()
+                if ("src=" in attrs || "module" in attrs || ("type=" in attrs && "javascript" !in attrs)) continue
+                val code = m.groupValues[2]
+                if (code.isBlank()) continue
+                val line = text.substring(0, m.range.first).count { it == '\n' } + 1
+                val r = checkCode("inline.js", code)
+                if (!r.startsWith("OK") && !r.startsWith("Uses ES modules")) problems += "<script> at line $line: $r"
+            }
+            return if (problems.isEmpty()) "$tags; scripts OK" else problems.joinToString("\n")
+        }
         CodeTools.check(name, text)?.let { return it }
         return when (name.substringAfterLast('.', "").lowercase()) {
             "js", "mjs", "cjs" -> {
@@ -269,6 +347,8 @@ class PhoneTools(
             val f = workspace.resolve(input.s("path")!!)
             require(f.isFile) { "No such file: ${input.s("path")}" }
             val from = input.i("start_line"); val to = input.i("end_line")
+            if (from == null && to == null && f.length() > 2_000_000) throw IllegalArgumentException(
+                "${input.s("path")} is ${f.length() / 1024} KB; read it in parts with start_line/end_line, or use file_search.")
             if (from == null && to == null) f.readText()
             else f.readLines().let { l ->
                 val a = (from ?: 1).coerceAtLeast(1); val b = (to ?: l.size).coerceAtMost(l.size)
@@ -279,7 +359,7 @@ class PhoneTools(
             val f = workspace.resolve(input.s("path")!!); f.parentFile?.mkdirs()
             history.backup(f)
             if (input.b("append")) f.appendText(input.s("content") ?: "") else f.writeText(input.s("content") ?: "")
-            "Wrote ${f.length()} bytes to ${input.s("path")}"
+            "Wrote ${f.length()} bytes to ${input.s("path")}" + autoCheck(f)
         }
         "file_edit" -> withContext(Dispatchers.IO) {
             val f = workspace.resolve(input.s("path")!!)
@@ -289,7 +369,7 @@ class PhoneTools(
             while (at >= 0) { n++; at = body.indexOf(old, at + old.length) }
             when (n) {
                 0 -> throw IllegalArgumentException("old_text not found")
-                1 -> { history.backup(f); f.writeText(body.replace(old, input.s("new_text") ?: "")); "Edited ${input.s("path")}" }
+                1 -> { history.backup(f); f.writeText(body.replace(old, input.s("new_text") ?: "")); "Edited ${input.s("path")}" + autoCheck(f) }
                 else -> throw IllegalArgumentException("old_text appears $n times; include more context")
             }
         }
@@ -313,7 +393,7 @@ class PhoneTools(
             if (newText.isNotEmpty() || b < a) lines.addAll(a - 1, newText.split("\n"))
             f.writeText(lines.joinToString("\n"))
             val added = if (newText.isEmpty() && b >= a) 0 else newText.split("\n").size
-            "Replaced ${b - a + 1} line(s) at $a with $added line(s). File now has ${lines.size} lines."
+            "Replaced ${b - a + 1} line(s) at $a with $added line(s). File now has ${lines.size} lines." + autoCheck(f)
         }
         "file_history" -> withContext(Dispatchers.IO) {
             val f = workspace.resolve(input.s("path")!!)
@@ -490,12 +570,63 @@ class PhoneTools(
         }
         "vm_read_file" -> withContext(Dispatchers.IO) { vms.resolve(vm(input), input.s("path")!!).readText() }
 
+        "os_list" -> withContext(Dispatchers.IO) {
+            os.builder.list().joinToString("\n") { n ->
+                val m = runCatching { os.builder.manifest(n) }.getOrNull()
+                "${m?.optString("icon") ?: ""} $n ${m?.optString("version") ?: ""} — ${m?.optString("layout") ?: "?"}" +
+                    (m?.optString("description")?.takeIf { it.isNotEmpty() }?.let { " — $it" } ?: "") + if (n == os.current) " (running)" else ""
+            }.ifEmpty { "No OSes yet. Make one with os_create." }
+        }
+        "os_create" -> withContext(Dispatchers.IO) {
+            os.builder.create(input.s("name")!!, input.s("description") ?: "", input.s("layout") ?: "desktop",
+                input.s("icon") ?: "💠", input.s("accent"), input["starter"] != false && input.s("starter") != "false")
+        }
+        "os_configure" -> withContext(Dispatchers.IO) { os.builder.configure(input.s("name")!!, input - "name") }
+        "os_add_app" -> withContext(Dispatchers.IO) {
+            val html = input.s("html")!!
+            os.builder.addApp(input.s("name")!!, input.s("id")!!, input.s("title"), input.s("icon"), html) +
+                checkCode("index.html", html).let { if (it.startsWith("OK")) "\nAuto-check: $it" else "\n⚠ Auto-check found a problem: $it\nFix it before moving on." }
+        }
+        "os_add_command" -> withContext(Dispatchers.IO) {
+            val lang = input.s("lang") ?: "js"
+            val code = input.s("code")!!
+            os.builder.addCommand(input.s("name")!!, input.s("command")!!, lang, input.s("help"), code) +
+                if (lang == "js") checkCode("cmd.js", code).let { if (it.startsWith("OK")) "\nAuto-check: $it" else "\n⚠ Auto-check found a problem: $it" } else ""
+        }
+        "os_remove" -> withContext(Dispatchers.IO) {
+            val n = input.s("name")!!
+            if (input.s("kind") == "os") {
+                if (os.builder.osDir(n).name == os.current) os.shutdown()
+                os.builder.delete(n)
+            } else os.builder.remove(n, input.s("kind")!!, input.s("id") ?: throw IllegalArgumentException("id is required"))
+        }
+        "os_boot" -> {
+            val n = input.s("name")!!
+            if (n.equals("stock", true)) { withContext(Dispatchers.Main) { (context as ClaudeDevApp).openApp.value = null }; os.shutdown() }
+            else os.boot(n)
+        }
+        "os_export" -> withContext(Dispatchers.IO) {
+            val n = os.builder.osDir(input.s("name")!!).name
+            val dest = File(projects.root, "$n-os")
+            if (dest.exists()) dest.listFiles()?.filter { it.name != ".project" }?.forEach { it.deleteRecursively() }
+            os.builder.exportTo(n, dest)
+            File(dest, com.claudedev.app.projects.ProjectStore.META).writeText("type: web\ndescription: The $n operating system (made with the OS Creator)\n")
+            projects.changed()
+            val zip = runCatching { projects.export(dest.name) }.getOrNull()
+            "Exported $n to Claude Projects/${dest.name} (open index.html, or project_run ${dest.name})" +
+                (zip?.let { "\nZip: ${it.path}" } ?: "")
+        }
         "minios" -> os.run(input.s("command")!!).ifEmpty { "(no output)" }
         "minios_write_file" -> withContext(Dispatchers.IO) {
             val f = os.resolve(input.s("path")!!); f.parentFile?.mkdirs(); f.writeText(input.s("content") ?: "")
-            "Wrote ${f.length()} bytes to ${input.s("path")}"
+            "Wrote ${f.length()} bytes to ${input.s("path")}" + autoCheck(f)
         }
-        "minios_read_file" -> withContext(Dispatchers.IO) { os.resolve(input.s("path")!!).readText() }
+        "minios_read_file" -> withContext(Dispatchers.IO) {
+            val f = os.resolve(input.s("path")!!)
+            require(f.isFile) { "No such file: ${input.s("path")}" }
+            require(f.length() <= 2_000_000) { "File is too big to read whole (${f.length() / 1024} KB)" }
+            f.readText()
+        }
         "minios_run_js" -> os.evalJs(input.s("code") ?: "").ifEmpty { "undefined" }
 
         "browser_open" -> browser.open(input.s("url")!!)
@@ -512,6 +643,48 @@ class PhoneTools(
             DevUtils.http(input.s("method") ?: "GET", input.s("url")!!, headers, input.s("body"))
         }
         else -> throw IllegalArgumentException("Unknown tool $name")
+    }
+
+    /** Checks an OS, loads its desktop in the browser and returns errors plus a screenshot. */
+    private suspend fun osTest(input: Map<String, Any?>): ToolOutput {
+        val n = os.builder.osDir(input.s("name")!!).name
+        val report = StringBuilder("Testing $n\n")
+        val problems = withContext(Dispatchers.IO) { os.builder.lint(n).toMutableList() }
+        // Every app's HTML and every JS command.
+        val dir = os.builder.osDir(n)
+        withContext(Dispatchers.IO) { File(dir, "apps").listFiles()?.toList() ?: emptyList() }.forEach { app ->
+            val f = File(app, "index.html")
+            if (f.isFile) checkCode("index.html", f.readText()).let { if (!it.startsWith("OK")) problems += "App ${app.name}: $it" }
+        }
+        withContext(Dispatchers.IO) { File(dir, "bin").listFiles()?.filter { it.extension == "js" } ?: emptyList() }.forEach { c ->
+            checkCode("cmd.js", c.readText()).let { if (!it.startsWith("OK")) problems += "Command ${c.nameWithoutExtension}: $it" }
+        }
+        report.append(if (problems.isEmpty()) "Checks: OK (files, app HTML, command syntax)\n" else "Problems:\n" + problems.joinToString("\n") { "  ✗ $it" } + "\n")
+
+        val before = browser.consoleTotal
+        browser.open("file://" + os.builder.home(n).absolutePath + "#nosplash")
+        delay(700)
+        val icons = browser.runJs("document.querySelectorAll('.icon').length")
+        report.append("Desktop: $icons icons\n")
+        @Suppress("UNCHECKED_CAST")
+        val cmds = (input["commands"] as? List<Any?>).orEmpty().map { it.toString() }
+        for (c in cmds.take(10)) {
+            val out = browser.runJs("(function(){var o=[];window.__osRun(${org.json.JSONObject.quote(c)},function(s){if(s!==null)o.push(s)});return o.join('\\n')})()")
+            report.append("$ $c\n$out\n")
+        }
+        input.s("open_app")?.takeIf { it.isNotBlank() }?.let { id ->
+            val r = browser.runJs("(function(){var w=OS.open(${org.json.JSONObject.quote(id)});return w?'opened':'no such app'})()")
+            report.append("open_app $id: $r\n")
+            delay(1200)
+        }
+        val logs = withContext(Dispatchers.Main) { browser.console.takeLast((browser.consoleTotal - before).coerceIn(0, browser.console.size)) }
+        val errors = logs.filter { it.startsWith("[ERROR]") }
+        report.append("Console (${logs.size} messages, ${errors.size} errors):\n")
+        report.append(logs.takeLast(25).joinToString("\n").ifEmpty { "(none)" })
+        if (problems.isEmpty() && errors.isEmpty()) report.append("\nResult: PASS") else report.append("\nResult: FIX NEEDED")
+        val shot = browser.screenshot()
+        if (shot == null) report.append("\n(Couldn't capture a screenshot; show_user(screen=browser) and use browser_screenshot.)")
+        return ToolOutput(report.toString(), shot)
     }
 
     /** Runs one file: .html in the browser, .js in the JS engine, .sh in the phone shell. */
@@ -549,6 +722,9 @@ class PhoneTools(
         (if (projects.isShared) " (the user can see it in Documents/Claude Projects)." else ".")
 
     companion object {
+        /** Tools that change files; the agent double-checks them before finishing. */
+        val CHANGES = setOf("file_write", "file_edit", "file_edit_lines", "file_restore", "file_move", "file_copy", "file_download", "file_unzip",
+            "minios_write_file", "vm_write_file", "os_create", "os_configure", "os_add_app", "os_add_command", "os_remove")
         private val BINARY = setOf("png", "jpg", "jpeg", "gif", "webp", "zip", "apk", "pdf", "mp3", "mp4", "ttf", "woff", "woff2", "so", "jar")
 
         fun globToRegex(glob: String): Regex {
@@ -582,6 +758,10 @@ class PhoneTools(
             - VM Manager: isolated sandbox VMs with their own files, shell, snapshots and clones. Use them to build and test code safely.
             - Mini OS: a small OS with its own file system, shell (pipes, redirects), a JavaScript engine and an app window.
               Build HTML/JS apps under /apps/NAME/index.html and launch them with `open /apps/NAME`.
+            - OS Creator: design whole operating systems that run in the Mini OS. os_create makes one (desktop with
+              windows, taskbar and start menu, or a phone-style launcher), os_configure sets its theme, wallpaper, logo,
+              prompt, motd and boot script, os_add_app adds HTML apps, os_add_command adds JS or shell commands, os_boot
+              runs it and os_test checks it and shows you a screenshot. Give each OS a clear identity and working apps.
             - Browser: open pages, read them, click, fill forms and run JavaScript.
             - Dev tools: HTTP requests, device info and a sandbox shell. Web search and web fetch for current information.
             - Long-term memory (memory_read / memory_save) and a task plan (todo_write). Notifications (notify).
@@ -589,6 +769,10 @@ class PhoneTools(
             - Screenshots (phone_screenshot) when the accessibility tree isn't enough, notifications, clipboard, speech,
               alarms/timers and hardware (flashlight, volume, vibration, battery, network).
             Work step by step, verify results, and keep replies short and clear, like a terminal assistant.
+            Always double-check your work for bugs. After writing or editing code, read the tool result's Auto-check line
+            and fix any problem it reports. Before you say something works, test it: run it (project_run, os_test,
+            minios, vm_exec), look at it (browser_screenshot, browser_read), and try the edge cases. If a test fails,
+            fix the cause and test again. Never claim code works if you didn't run it; say what you could not test.
             Before anything irreversible or that sends messages, money, or personal data (payments, purchases, sending
             messages or emails, deleting user data, changing security settings), stop and ask the user to confirm in chat.
             Never enter passwords or payment details yourself; ask the user to do that step.

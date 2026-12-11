@@ -144,15 +144,16 @@ class VmManager(context: Context) {
         val vm = live(v)
         if (!vm.running) return@withContext ExecResult(1, "VM ${vm.name} is stopped. Start it first.")
         val trimmed = command.trim()
-        // `cd` changes the VM's saved working directory.
-        if (trimmed == "cd" || trimmed.startsWith("cd ")) {
+        // A plain `cd DIR` changes the VM's saved working directory. (In compound commands like
+        // `cd src && ls`, cd only applies to that command, as in a real shell.)
+        if ((trimmed == "cd" || trimmed.startsWith("cd ")) && !Regex("""[;&|<>`$(]""").containsMatchIn(trimmed)) {
             val target = trimmed.removePrefix("cd").trim().ifEmpty { "/home" }
             return@withContext try {
                 val dir = resolve(vm, target)
                 if (!dir.isDirectory) ExecResult(1, "cd: no such directory: $target")
                 else {
                     vm.cwd = "/" + dir.relativeTo(rootOf(vm).canonicalFile).path
-                    save(); ExecResult(0, "")
+                    save(); refresh(); ExecResult(0, "")
                 }
             } catch (e: IllegalArgumentException) { ExecResult(1, e.message ?: "cd failed") }
         }
@@ -172,21 +173,24 @@ class VmManager(context: Context) {
             val p = pb.start()
             val out = StringBuilder()
             val reader = Thread {
-                p.inputStream.bufferedReader().useLines { lines ->
-                    lines.forEach { if (out.length < 200_000) out.append(it).append('\n') }
+                // A killed process closes the stream; an exception here would crash the app.
+                runCatching {
+                    p.inputStream.bufferedReader().useLines { lines ->
+                        lines.forEach { synchronized(out) { if (out.length < 200_000) out.append(it).append('\n') } }
+                    }
                 }
             }.apply { start() }
             val finished = p.waitFor(timeoutSec, TimeUnit.SECONDS)
-            if (!finished) { p.destroyForcibly(); out.append("\n[killed after ${timeoutSec}s timeout]") }
+            if (!finished) p.destroyForcibly()
             reader.join(2000)
+            val text = synchronized(out) { out.toString() } + if (finished) "" else "\n[killed after ${timeoutSec}s timeout]"
             // Show VM paths instead of real ones.
-            ExecResult(if (finished) p.exitValue() else 124, out.toString().replace(root.path, ""))
+            ExecResult(if (finished) p.exitValue() else 124, text.replace(root.path, ""))
         } catch (e: Exception) {
             ExecResult(127, "exec failed: ${e.message}")
         }
     }
 
-    /** Emits fresh copies so the UI sees in-place changes (running, cwd). */
     /**
      * Rewrites VM paths in a command (e.g. "/projects/a.sh") to the VM's real folder, so
      * commands see the VM's file system instead of the phone's root. System paths such as
@@ -197,6 +201,7 @@ class VmManager(context: Context) {
 
     fun sizeLabel(vm: Vm): String = diskUsage(vm).let { if (it < 1024) "$it B" else "${it / 1024} KB" }
 
+    /** Emits fresh copies so the UI sees in-place changes (running, cwd). */
     private fun refresh() { _vms.value = _vms.value.map { it.copy() } }
 
     private fun save() {

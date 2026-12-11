@@ -50,6 +50,31 @@ fun MiniOsScreen() {
     val openApp = app.openApp.value
 
     Column(Modifier.fillMaxSize().background(C.Bg)) {
+        // OS Creator: which OS is running, and a switcher.
+        var osMenu by remember { mutableStateOf(false) }
+        val current = os.current
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (current != null) "● $current" else "○ Stock Mini OS", style = Mono.copy(color = if (current != null) C.Green else C.Muted),
+                modifier = Modifier.weight(1f))
+            if (current != null) TextButton(onClick = { scope.launch { lines.add(os.run("osctl home")) } }) { Text("Desktop") }
+            Box {
+                TextButton(onClick = { osMenu = true }) { Text("OS ▾") }
+                DropdownMenu(osMenu, { osMenu = false }) {
+                    val all = remember(osMenu) { os.builder.list() }
+                    if (all.isEmpty()) DropdownMenuItem({ Text("No OSes yet — ask Claude to make one") }, onClick = { osMenu = false })
+                    all.forEach { name ->
+                        DropdownMenuItem({ Text((if (name == current) "● " else "") + "Boot $name") }, onClick = {
+                            osMenu = false
+                            lines.add(os.prompt + "osctl boot $name")
+                            scope.launch { lines.add(runCatching { os.boot(name) }.getOrElse { "osctl: ${it.message}" }) }
+                        })
+                    }
+                    if (current != null) DropdownMenuItem({ Text("Shut down $current") }, onClick = {
+                        osMenu = false; app.openApp.value = null; lines.add(os.shutdown())
+                    })
+                }
+            }
+        }
         if (openApp != null) {
             // App window
             Column(Modifier.fillMaxWidth().weight(1.3f).padding(6.dp).background(C.Surface, RoundedCornerShape(10.dp))) {
